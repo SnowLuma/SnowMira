@@ -43,7 +43,7 @@ export function Detail({ state, profile: p, busy, action, toggleShortcut, open, 
   }
   const group = state.groups.find((g) => g.id === p.groupId) ?? ungrouped;
   const missingKey = p.keyState === 'missing';
-  const canLaunch = !!pid || (!!state.client.executable && p.exists && !missingKey && !p.error);
+  const canLaunch = !!pid || (!!p.client.executable && p.exists && !missingKey && !p.error);
   const folders = [
     ['home', '配置与会话'],
     ['desktop', '客户端数据'],

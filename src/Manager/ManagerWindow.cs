@@ -12,7 +12,6 @@ internal sealed partial class ManagerWindow : Form
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly string _dataDirectory;
-    private readonly ProfileStore _profiles;
     private readonly DesktopRuntime _runtime;
     private readonly ManagerActions _actions;
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
@@ -24,12 +23,14 @@ internal sealed partial class ManagerWindow : Form
     public ManagerWindow(string localDataDirectory)
     {
         _dataDirectory = Path.Combine(localDataDirectory, Program.AppName);
-        var icons = new ProfileIcons(_dataDirectory);
+        var icons = new ProfileIcons();
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify);
         var shortcuts = new DesktopShortcuts(desktop, Application.ExecutablePath, icons);
-        _profiles = new ProfileStore(_dataDirectory, shortcuts);
-        _runtime = new DesktopRuntime(this, icons, () => _actions!.Preferences.WindowLabelsEnabled);
-        _actions = new ManagerActions(_dataDirectory, _profiles, icons, shortcuts, _runtime, this, () => _backdrop.Attached, ApplyAppearance);
+        var profiles = new ProfileStore(_dataDirectory, shortcuts);
+        _runtime = new DesktopRuntime(this, icons);
+        _runtime.StartObserving();
+        _actions = new ManagerActions(_dataDirectory, profiles, icons, shortcuts, _runtime, this, () => _backdrop.Attached,
+            ApplyAppearance, new Progress<int>(percent => Reply(new { type = "update-progress", percent })));
         _runtime.Changed += status => Reply(new { type = "running", running = status });
 
         Text = Program.AppName;
@@ -166,6 +167,8 @@ internal sealed partial class ManagerWindow : Form
                 IOException => "无法读取或保存本地文件，请检查目录权限和文件占用情况。",
                 Win32Exception => "Windows 无法完成该操作，请检查客户端安装和目录权限。",
                 JsonException => "读取本地数据失败，请检查环境列表文件是否有效。",
+                System.Net.Http.HttpRequestException => "无法连接 GitHub，请检查网络后重试。",
+                OperationCanceledException => "更新请求超时，请稍后重试。",
                 _ => "操作失败，请刷新界面后重试。"
             };
             Reply(new { requestId, ok = false, error });
@@ -183,32 +186,11 @@ internal sealed partial class ManagerWindow : Form
             core.PostWebMessageAsJson(JsonSerializer.Serialize(payload, JsonOptions));
     }
 
-    internal void RequestActivation(Guid id)
+    internal void RequestActivation()
     {
         if (!IsHandleCreated || IsDisposed) return;
-        try { BeginInvoke(() => ActivateProfile(id)); }
+        try { BeginInvoke(RestoreManager); }
         catch (InvalidOperationException) { }
-    }
-
-    private async void ActivateProfile(Guid id)
-    {
-        if (_exitRequested || IsDisposed) return;
-        if (id == Guid.Empty) { RestoreManager(); return; }
-        try
-        {
-            var catalog = _profiles.Read();
-            var profile = catalog.Profiles.Find(item => item.Id == id)
-                ?? throw new UserError("此快捷方式对应的环境已从管理列表移除。");
-            await _runtime.RefreshAsync(catalog.Profiles.ToArray());
-            if (_exitRequested || IsDisposed) return;
-            await _actions.StartProfileAsync(profile);
-        }
-        catch (Exception error)
-        {
-            if (_exitRequested || IsDisposed) return;
-            RestoreManager();
-            NoticeWindow.Display(error is UserError ? error.Message : "无法启动此环境，请检查安装和环境配置。", this);
-        }
     }
 
     private void RestoreManager()

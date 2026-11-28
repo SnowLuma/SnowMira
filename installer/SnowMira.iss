@@ -1,14 +1,11 @@
-#define AppVersion GetEnv("SNOWMIRA_VERSION")
-#if AppVersion == ""
-#define AppVersion "0.0.0"
-#endif
+#include "..\dist\publish\AppInfo.iss"
 
 [Setup]
-AppId={{6C0B8E54-3F0D-4C5B-9A52-5A0C7D1E2B11}
+AppId={{{#AppId}}
 AppName=SnowMira
 AppVersion={#AppVersion}
 AppPublisher=SnowLuma
-AppPublisherURL=https://github.com/SnowLuma/SnowMira
+AppPublisherURL={#RepositoryUrl}
 DefaultDirName={autopf}\SnowMira
 DefaultGroupName=SnowMira
 PrivilegesRequired=lowest
@@ -31,7 +28,7 @@ Name: "chinesesimp"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
-Source: "..\dist\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\dist\publish\*"; DestDir: "{app}"; Excludes: "AppInfo.iss"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{group}\SnowMira"; Filename: "{app}\SnowMira.exe"

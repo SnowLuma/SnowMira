@@ -34,8 +34,8 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
         const message = await send<string>('edit-connection', { ...fields, id: profile.id });
         await saved(message, undefined, true);
       } else {
-        const result = await send<{ id: string }>('create', { ...fields, groupId: fields.groupId || null });
-        await saved('环境和桌面快捷方式已创建。', result.id, true);
+        const result = await send<{ id: string; shortcutEnabled: boolean }>('create', { ...fields, groupId: fields.groupId || null });
+        await saved(result.shortcutEnabled ? '环境和桌面快捷方式已创建。' : '环境已创建。', result.id, true);
       }
     }}>
     {({ perform }) => <>

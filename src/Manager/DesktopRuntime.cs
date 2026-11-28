@@ -1,17 +1,21 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace SnowMira;
 
 internal sealed record RunningStatus(Dictionary<Guid, int> Pids, string? Error, long Version);
 
-internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Func<bool> windowLabelsEnabled) : IDisposable
+internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1);
     private readonly Dictionary<int, Process> _watched = [];
+    private readonly Dictionary<string, FileSystemWatcher> _settingsWatches = new(StringComparer.OrdinalIgnoreCase);
     private Profile[] _profiles = [];
     private bool _disposed, _rescanQueued, _scanning;
+    private WinEventProc? _windowCreated;
+    private IntPtr _windowHook;
     public RunningStatus Status { get; private set; } = new([], null, 0);
     public event Action<RunningStatus>? Changed;
 
@@ -39,18 +43,17 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Fun
         finally { _scanning = false; }
     }
 
-    public async Task SetLabels(bool enabled)
+    public void StartObserving()
     {
-        await _gate.WaitAsync();
-        try
+        _windowCreated = (_, _, window, objectId, childId, _, _) =>
         {
-            foreach (var p in _profiles)
-            {
-                if (Status.Pids.ContainsKey(p.Id))
-                    CodexDesktop.UpdateShell(p.Id, enabled, p.Name, ResolveIcon(p));
-            }
-        }
-        finally { _gate.Release(); }
+            if (objectId != 0 || childId != 0) return;
+            var name = new StringBuilder(64);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString() == "SnowMira.Shell.Events") Post(QueueScan);
+        };
+        _windowHook = SetWinEventHook(0x8000 /* EVENT_OBJECT_CREATE */, 0x8000, IntPtr.Zero, _windowCreated, 0, 0, 2 /* SKIPOWNPROCESS */);
+        if (_windowHook == IntPtr.Zero) throw new UserError("无法监听环境启动事件，请重新打开管理器。");
     }
 
     public async Task<RunningStatus> RefreshAsync(Profile[]? profiles = null)
@@ -59,15 +62,23 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Fun
         try
         {
             if (_disposed) return Status;
-            if (profiles is not null) _profiles = profiles;
-            var running = _profiles.Length == 0 ? [] : await Task.Run(CodexDesktop.ReadRunning);
-            var pids = new Dictionary<Guid, int>();
-            bool labels = windowLabelsEnabled();
-            foreach (var p in _profiles)
+            if (profiles is not null)
             {
-                if (!running.TryGetValue(p.UserData, out int pid)) continue;
-                pids[p.Id] = pid;
-                CodexDesktop.UpdateShell(p.Id, labels, p.Name, ResolveIcon(p));
+                _profiles = profiles;
+                SyncSettingsWatchers();
+            }
+            var (pids, actual) = await Task.Run(() =>
+            {
+                var active = _profiles.Select(p => (Profile: p, Pid: CodexDesktop.FindProcess(p.Id)))
+                    .Where(item => item.Pid.HasValue).ToArray();
+                return (active.ToDictionary(item => item.Profile.Id, item => item.Pid!.Value),
+                    active.Select(item => ProfileStore.LoadEnvironment(item.Profile)).Where(p => p.LoadError is null)
+                        .Select(p => (Profile: p, Icon: ResolveIcon(p))).ToArray());
+            });
+            if (_disposed) return Status;
+            foreach (var (p, icon) in actual)
+            {
+                CodexDesktop.UpdateShell(p.Id, p.Settings!.WindowLabelsEnabled, p.Name, icon);
             }
             SyncWatchers(pids.Values);
             Publish(pids, null);
@@ -80,13 +91,13 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Fun
         return Status;
     }
 
-    public async Task<string> StartAsync(Profile profile, string? codexExecutable)
+    public async Task<string> StartAsync(Profile profile)
     {
         string result;
         await _gate.WaitAsync();
         try
         {
-            result = await CodexDesktop.LaunchAsync(profile, ResolveIcon(profile), windowLabelsEnabled(), codexExecutable);
+            result = await CodexDesktop.LaunchAsync(profile);
         }
         finally { _gate.Release(); }
         await RefreshAsync();
@@ -95,8 +106,7 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Fun
 
     public async Task<string> CloseAsync(Profile profile)
     {
-        var running = await Task.Run(CodexDesktop.ReadRunning);
-        if (!running.TryGetValue(profile.UserData, out int pid)) return "此环境已停止。";
+        if (CodexDesktop.FindProcess(profile.Id) is not { } pid) return "此环境已停止。";
         try
         {
             using var process = Process.GetProcessById(pid);
@@ -130,15 +140,51 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Fun
         foreach (int pid in active)
         {
             if (_watched.ContainsKey(pid)) continue;
+            Process? process = null;
             try
             {
-                var process = Process.GetProcessById(pid);
-                process.EnableRaisingEvents = true;
+                process = Process.GetProcessById(pid);
                 process.Exited += (_, _) => Post(QueueScan);
-                if (process.HasExited) { process.Dispose(); continue; }
+                process.EnableRaisingEvents = true;
                 _watched[pid] = process;
             }
-            catch (Exception e) when (e is ArgumentException or Win32Exception or InvalidOperationException) { }
+            catch (ArgumentException)
+            {
+                process?.Dispose();
+                Post(QueueScan);
+            }
+            catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+            {
+                process?.Dispose();
+                throw;
+            }
+        }
+    }
+
+    private void SyncSettingsWatchers()
+    {
+        var roots = _profiles.Select(p => p.Root).Where(Directory.Exists).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in _settingsWatches.Keys.Where(root => !roots.Contains(root)).ToArray())
+        {
+            _settingsWatches[root].Dispose();
+            _settingsWatches.Remove(root);
+        }
+        foreach (var root in roots)
+        {
+            if (_settingsWatches.ContainsKey(root)) continue;
+            var watcher = new FileSystemWatcher(root, "snowmira.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
+            watcher.Changed += (_, _) => Post(QueueScan);
+            watcher.Created += (_, _) => Post(QueueScan);
+            watcher.Deleted += (_, _) => Post(QueueScan);
+            watcher.Renamed += (_, _) => Post(QueueScan);
+            watcher.Error += (_, _) => Post(() =>
+            {
+                if (_settingsWatches.Remove(root, out var failed)) failed.Dispose();
+                Publish(Status.Pids, "环境文件监听已中断，请刷新列表。");
+            });
+            try { watcher.EnableRaisingEvents = true; }
+            catch { watcher.Dispose(); throw; }
+            _settingsWatches.Add(root, watcher);
         }
     }
 
@@ -152,7 +198,18 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons, Fun
     public void Dispose()
     {
         _disposed = true;
+        if (_windowHook != IntPtr.Zero) UnhookWinEvent(_windowHook);
         foreach (var process in _watched.Values) process.Dispose();
         _watched.Clear();
+        foreach (var watcher in _settingsWatches.Values) watcher.Dispose();
+        _settingsWatches.Clear();
     }
+
+    private delegate void WinEventProc(IntPtr hook, uint eventId, IntPtr window, int objectId, int childId, uint thread, uint time);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
 }

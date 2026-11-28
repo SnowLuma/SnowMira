@@ -8,7 +8,7 @@ import { OrganizePage, type Panel } from './directory/OrganizePage';
 import { layoutOf, moveMembers, sameLayout, storedLayout, type Layout } from './directory/catalog';
 import { EditorPage } from './editor/EditorPage';
 import type { Editor } from './editor/types';
-import { ungrouped, type Appearance, type Preferences, type Running, type State } from './model';
+import { ungrouped, type Appearance, type Preferences, type Running, type State, type UpdateRelease } from './model';
 import { useOperations } from './operations';
 
 type OpenEditor = Editor | { kind: 'organize'; panel: Panel; done(): void };
@@ -20,6 +20,8 @@ export function App() {
   const [editor, setEditor] = useState<OpenEditor | null>(null);
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
+  const [update, setUpdate] = useState<UpdateRelease | null | undefined>(undefined);
+  const [updatePercent, setUpdatePercent] = useState(0);
   const maximizedRef = useRef(false);
 
   const { busy, execute } = useOperations();
@@ -34,11 +36,13 @@ export function App() {
   const profile = state?.profiles.find((item) => item.id === detailId);
   const activeRoute = settingsOpen ? 'settings' : editor ? 'editor' : profile ? 'detail' : 'home';
   const pageId = activeRoute === 'settings' ? 'settings' : activeRoute === 'editor' ? 'edit-' + editor!.kind : profile?.id ?? null;
+  const client = profile?.client ?? state?.client;
   const notice =
     loadError ||
     profile?.error ||
-    state?.client.error ||
-    (profile && !state?.client.executable ? '未检测到 Codex 桌面版。' : state?.running.error);
+    profile?.shortcutError ||
+    client?.error ||
+    (profile && !client?.executable ? '未检测到 Codex 桌面版。' : state?.running.error);
 
   const report = (message: string) => setToast({ message, error: true });
 
@@ -71,6 +75,7 @@ export function App() {
         maximizedRef.current = data.maximized;
         setState((current) => current && { ...current, backdropAvailable: data.backdropAvailable });
       }
+      if (data.type === 'update-progress') setUpdatePercent(data.percent);
       if (data.type === 'running' && (!latestRunning.current || data.running.version >= latestRunning.current.version)) {
         latestRunning.current = data.running;
         setState((previous) => previous && { ...previous, running: data.running });
@@ -209,7 +214,7 @@ export function App() {
           const message = await send<string | null>(action, { id: profile.id });
           if (!message) return;
           setToast({ message });
-          if (action === 'set-icon' || action === 'reset-icon') await refresh();
+          if (action === 'set-icon' || action === 'reset-icon' || action === 'repair-shortcut') await refresh();
         });
     }
   }
@@ -342,7 +347,7 @@ export function App() {
                   setState((prev) =>
                     prev && {
                       ...prev,
-                      profiles: prev.profiles.map((item) => (item.id === profile.id ? { ...item, shortcutEnabled: value } : item))
+                      profiles: prev.profiles.map((item) => (item.id === profile.id ? { ...item, shortcutEnabled: value, shortcutError: null } : item))
                     }
                   );
                   setToast({ message: value ? '已开启桌面快捷方式。' : '已关闭桌面快捷方式。' });
@@ -360,6 +365,18 @@ export function App() {
         {state && settingsOpen && (
           <div className="preferences-scroll" data-page>
             <PreferencesPage
+              app={state.app}
+              update={update}
+              updatePercent={updatePercent}
+              checkUpdate={() => void run('check-update', async () => {
+                setUpdate(undefined);
+                setUpdate(await send<UpdateRelease | null>('check-update'));
+              })}
+              downloadUpdate={() => void run('download-update', async () => {
+                setUpdatePercent(0);
+                await send('download-update');
+                setToast({ message: '已打开更新包。' });
+              })}
               preferences={state.preferences}
               autoStartEnabled={state.autoStartEnabled}
               client={state.client}
@@ -384,8 +401,8 @@ export function App() {
               changeAutoStart={(enabled) => void changeAutoStart(enabled)}
               changeAutoManageShortcuts={(enabled) =>
                 run('auto-manage-shortcuts', async () => {
-                  const value = await send<boolean>('set-auto-manage-shortcuts', { enabled });
-                  setState((prev) => prev && { ...prev, preferences: { ...prev.preferences, autoManageShortcuts: value } });
+                  try { await send<boolean>('set-auto-manage-shortcuts', { enabled }); }
+                  finally { await refresh(); }
                 })
               }
               changeLabels={(enabled) =>

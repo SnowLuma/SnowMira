@@ -1,6 +1,7 @@
 #include "Shell.h"
 #include "TopBarTag.h"
 #include "WindowIcon.h"
+#include "NativeTray.h"
 #include <objidl.h>
 #include <gdiplus.h>
 #include <shellapi.h>
@@ -8,15 +9,14 @@
 
 namespace {
 constexpr UINT TrayMessage = WM_APP + 40;
-constexpr UINT ElectronTrayMessage = WM_APP + 1, FirstElectronTrayId = 3;
 constexpr wchar_t SinkClass[] = L"SnowMira.Shell.Events";
 
 HMODULE selfModule;
 HANDLE workerThread;
-HWND sink, mainWindow, trayHost;
+HWND sink, mainWindow;
 UINT taskbarCreated;
 ULONG_PTR graphicsToken;
-HWINEVENTHOOK objectHook, minimizeHook;
+HWINEVENTHOOK objectHook;
 HICON smallIcon, largeIcon;
 bool trayAdded, labelsEnabled;
 std::wstring profileId, profileName, iconPath;
@@ -34,15 +34,13 @@ bool OwnedBySelf(HWND hwnd) {
     return hwnd && GetWindowThreadProcessId(hwnd, &owner) && owner == GetCurrentProcessId();
 }
 
-struct Search { HWND main{}, tray{}; };
+struct Search { HWND main{}; };
 BOOL CALLBACK FindWindows(HWND hwnd, LPARAM param) {
     if (!OwnedBySelf(hwnd)) return TRUE;
     auto& result = *reinterpret_cast<Search*>(param);
     wchar_t cls[100]{};
     GetClassNameW(hwnd, cls, ARRAYSIZE(cls));
-    if (!wcscmp(cls, L"OwlElectron_NotifyIconHostWindow") || !wcscmp(cls, L"Electron_NotifyIconHostWindow"))
-        result.tray = hwnd;
-    else if (!wcscmp(cls, L"Chrome_WidgetWin_1") && !GetWindow(hwnd, GW_OWNER) && GetWindowTextLengthW(hwnd) &&
+    if (!wcscmp(cls, L"Chrome_WidgetWin_1") && !GetWindow(hwnd, GW_OWNER) && GetWindowTextLengthW(hwnd) &&
              (!result.main || (!IsWindowVisible(result.main) && IsWindowVisible(hwnd))))
         result.main = hwnd;
     return TRUE;
@@ -56,6 +54,7 @@ NOTIFYICONDATAW TrayData() {
 }
 
 void UpdateTray() {
+    if (!NativeTray::ready.load()) return;
     auto data = TrayData();
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = TrayMessage;
@@ -68,7 +67,6 @@ void UpdateTray() {
 void Discover(bool force = false) {
     Search found;
     EnumWindows(FindWindows, reinterpret_cast<LPARAM>(&found));
-    trayHost = found.tray;
     if (mainWindow != found.main) {
         topBarTag.Reset();
         taskbar.Reset();
@@ -103,12 +101,7 @@ void Configure(const std::wstring& title, const std::wstring& file, bool labels)
 }
 
 void Click(UINT message) {
-    if (!OwnedBySelf(trayHost)) Discover();
-    if (trayHost) {
-        if (message == NIN_KEYSELECT || message == NIN_SELECT) message = WM_LBUTTONDOWN;
-        PostMessageW(trayHost, ElectronTrayMessage, FirstElectronTrayId, message);
-        return;
-    }
+    if (NativeTray::Forward(message)) return;
     if ((message == WM_LBUTTONDOWN || message == NIN_KEYSELECT) && mainWindow) {
         if (IsIconic(mainWindow) || !IsWindowVisible(mainWindow)) ShowWindowAsync(mainWindow, SW_RESTORE);
         SetForegroundWindow(mainWindow);
@@ -155,6 +148,7 @@ void HandleUpdate(const COPYDATASTRUCT* copy) {
 }
 
 LRESULT CALLBACK SinkProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == NativeTray::ReadyMessage) { UpdateTray(); return 0; }
     if (msg == TrayMessage) {
         Click(static_cast<UINT>(lp));
         return 0;
@@ -172,8 +166,8 @@ LRESULT CALLBACK SinkProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void Cleanup() {
+    NativeTray::replacement.store(nullptr);
     if (objectHook) UnhookWinEvent(objectHook);
-    if (minimizeHook) UnhookWinEvent(minimizeHook);
     if (trayAdded) { auto data = TrayData(); Shell_NotifyIconW(NIM_DELETE, &data); }
     topBarTag.Reset();
     taskbar.Reset();
@@ -197,10 +191,15 @@ DWORD WINAPI ShellThread(LPVOID) {
             std::wstring title = L"SnowMira.Shell." + profileId;
             sink = CreateWindowExW(WS_EX_TOOLWINDOW, SinkClass, title.c_str(), WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, selfModule, nullptr);
             if (sink) {
+                NativeTray::replacement.store(sink);
                 DWORD pid = GetCurrentProcessId();
-                objectHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, nullptr, OnWindow, pid, 0, WINEVENT_OUTOFCONTEXT);
-                minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, OnWindow, pid, 0, WINEVENT_OUTOFCONTEXT);
+                objectHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, nullptr, OnWindow, pid, 0, WINEVENT_OUTOFCONTEXT);
                 Configure(profileName, iconPath, labelsEnabled);
+                auto readyName = L"Local\\SnowMira.Ready." + profileId;
+                if (HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyName.c_str())) {
+                    SetEvent(ready);
+                    CloseHandle(ready);
+                }
                 MSG msg;
                 while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
                     TranslateMessage(&msg);
@@ -225,6 +224,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         iconPath = ReadEnv(L"SNOWMIRA_PROFILE_ICON");
         labelsEnabled = ReadEnv(L"SNOWMIRA_LABELS") != L"0";
         selfModule = module;
+        NativeTray::Install();
         workerThread = CreateThread(nullptr, 0, ShellThread, nullptr, 0, nullptr);
     } else if (reason == DLL_PROCESS_DETACH) {
         if (!reserved && sink) {

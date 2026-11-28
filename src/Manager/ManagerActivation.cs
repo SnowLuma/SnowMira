@@ -16,19 +16,19 @@ internal static class ManagerActivation
         }
     }
 
-    public static void Forward(Guid profileId)
+    public static void Forward()
     {
         using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
         client.Connect(5000);
         if (GetNamedPipeServerProcessId(client.SafePipeHandle, out uint pid)) AllowSetForegroundWindow(pid);
-        client.Write(profileId.ToByteArray());
+        client.WriteByte(1);
     }
 
     public static async Task ListenAsync(ManagerWindow manager, CancellationToken stop)
     {
         using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        var id = new byte[16];
+        var signal = new byte[1];
         try
         {
             while (!stop.IsCancellationRequested)
@@ -38,8 +38,8 @@ internal static class ManagerActivation
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
                     timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                    await server.ReadExactlyAsync(id, timeout.Token).ConfigureAwait(false);
-                    manager.RequestActivation(new Guid(id));
+                    await server.ReadExactlyAsync(signal, timeout.Token).ConfigureAwait(false);
+                    manager.RequestActivation();
                 }
                 catch (IOException) { } // A second instance can exit before handing off the complete request.
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }

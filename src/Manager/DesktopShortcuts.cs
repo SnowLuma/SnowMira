@@ -4,8 +4,8 @@ namespace SnowMira;
 
 internal sealed class DesktopShortcuts(string desktop, string executable, ProfileIcons icons)
 {
-    internal const string LaunchOption = "--launch-profile";
-    private static string Arguments(Guid id) => $"{LaunchOption} {id:D}";
+    private string Launcher => Path.Combine(Path.GetDirectoryName(executable)!, "SnowMiraLauncher.exe");
+    private static string Arguments(Profile profile) => $"--environment \"{Path.TrimEndingDirectorySeparator(profile.Root)}\"";
     private static string Description(Guid id) => $"SnowMira 环境 {id:D}";
 
     private static T WithLink<T>(string path, Func<dynamic, T> action)
@@ -22,12 +22,12 @@ internal sealed class DesktopShortcuts(string desktop, string executable, Profil
 
     private void Write(string path, Profile profile)
     {
-        var icon = icons.Resolve(profile);
+        var icon = Prepare(profile);
         WithLink(path, link =>
         {
-            link.TargetPath = executable;
-            link.Arguments = Arguments(profile.Id);
-            link.WorkingDirectory = Path.GetDirectoryName(executable);
+            link.TargetPath = Launcher;
+            link.Arguments = Arguments(profile);
+            link.WorkingDirectory = profile.Root;
             link.IconLocation = icon + ",0";
             link.Description = Description(profile.Id);
             link.Save();
@@ -35,7 +35,7 @@ internal sealed class DesktopShortcuts(string desktop, string executable, Profil
         });
     }
 
-    public Profile Create(Profile profile, Action<Profile> commit)
+    public void Create(Profile profile, Action commit)
     {
         Directory.CreateDirectory(desktop);
         var stem = "SnowMira - " + Profile.FileNamePart(profile.Name);
@@ -49,21 +49,21 @@ internal sealed class DesktopShortcuts(string desktop, string executable, Profil
                 var target = Path.Combine(desktop, leaf);
                 try { File.Move(temporary, target); }
                 catch (IOException) when (File.Exists(target) || Directory.Exists(target)) { continue; }
-                var linked = profile with { ShortcutFile = leaf };
-                try { commit(linked); }
-                catch { if (IsOwned(target, profile.Id)) File.Delete(target); throw; }
-                return linked;
+                try { commit(); }
+                catch { if (IsOwned(target, profile)) File.Delete(target); throw; }
+                return;
             }
         }
         finally { File.Delete(temporary); }
     }
 
-    private bool IsOwned(string path, Guid id)
+    private bool IsOwned(string path, Profile profile)
     {
         try
         {
             return WithLink<bool>(path, link =>
-                string.Equals((string)link.Arguments, Arguments(id), StringComparison.OrdinalIgnoreCase));
+                string.Equals((string)link.Arguments, Arguments(profile), StringComparison.OrdinalIgnoreCase) &&
+                    (string)link.Description == Description(profile.Id));
         }
         catch (COMException) { return false; } // An unrelated or invalid .lnk must stay on the desktop.
     }
@@ -71,29 +71,40 @@ internal sealed class DesktopShortcuts(string desktop, string executable, Profil
     public string? Find(Profile profile)
     {
         if (!Directory.Exists(desktop)) return null;
-        if (profile.ShortcutFile is { } leaf)
-        {
-            var expected = Path.Combine(desktop, Path.GetFileName(leaf));
-            if (File.Exists(expected) && IsOwned(expected, profile.Id)) return expected;
-        }
-        return Directory.EnumerateFiles(desktop, "*.lnk").FirstOrDefault(path => IsOwned(path, profile.Id));
+        var expected = Path.Combine(desktop, "SnowMira - " + Profile.FileNamePart(profile.Name) + ".lnk");
+        if (File.Exists(expected) && IsOwned(expected, profile)) return expected;
+        return Directory.EnumerateFiles(desktop, "*.lnk").FirstOrDefault(path => IsOwned(path, profile));
+    }
+
+    public string Prepare(Profile profile)
+    {
+        profile.RequireRoot();
+        var icon = icons.Resolve(profile);
+        EnvironmentSettings.Update(profile, settings => settings with { Icon = Path.GetRelativePath(profile.Root, icon) });
+        return icon;
+    }
+
+    public bool NeedsUpdate(Profile profile)
+    {
+        var path = Find(profile);
+        return path is null || WithLink(path, link =>
+            !string.Equals((string)link.TargetPath, Launcher, StringComparison.OrdinalIgnoreCase));
     }
 
     public void UpdateIcon(Profile profile)
     {
         if (Find(profile) is { } path) Write(path, profile);
+        else Prepare(profile);
     }
 
-    public Profile Ensure(Profile profile, Action<Profile> commit)
+    public void Ensure(Profile profile, Action commit)
     {
         if (Find(profile) is { } path)
         {
             Write(path, profile);
-            var updated = profile with { ShortcutFile = Path.GetFileName(path) };
-            commit(updated);
-            return updated;
+            commit();
         }
-        return Create(profile, commit);
+        else Create(profile, commit);
     }
 
     // Keep the exact original link available until the catalog change has succeeded.

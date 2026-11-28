@@ -13,7 +13,7 @@
 |      Manager Program              |   .NET 9 (WinForms + WebView2) + React
 |      SnowMira.exe                 |   控制界面 & 状态管理
 +-----------------+-----------------+
-                  |  One-Shot Stdin (Launch & Exit)
+                  |  --environment <root> (Launch & Exit)
 +-----------------v-----------------+
 |      Launcher Program             |   C++20 (Win32)
 |      SnowMiraLauncher.exe         |   挂起拉起并注入 DLL 后立即退出

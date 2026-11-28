@@ -32,7 +32,6 @@ jobs:
         run: |
           $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.0.0-ci.' + $env:GITHUB_RUN_NUMBER }
           "value=$v" >> $env:GITHUB_OUTPUT
-          "SNOWMIRA_VERSION=$v" >> $env:GITHUB_ENV
 
       - name: Publish
         run: dotnet publish src/Manager/SnowMira.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.version.outputs.value }} -o dist/publish
@@ -44,7 +43,7 @@ jobs:
 
       - name: Zip portable
         shell: pwsh
-        run: Compress-Archive -Path dist/publish/* -DestinationPath "dist/SnowMira-${{ steps.version.outputs.value }}-win-x64.zip"
+        run: Get-ChildItem dist/publish -Exclude AppInfo.iss | Compress-Archive -DestinationPath "dist/SnowMira-${{ steps.version.outputs.value }}-win-x64.zip"
 
       - uses: actions/upload-artifact@v4
         with:

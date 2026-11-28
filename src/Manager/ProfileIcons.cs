@@ -7,7 +7,7 @@ using System.Text;
 
 namespace SnowMira;
 
-internal sealed class ProfileIcons(string dataDirectory)
+internal sealed class ProfileIcons
 {
     private static readonly int[] Sizes = [16, 24, 32, 48, 64];
     private static readonly Color[] Colors =
@@ -16,7 +16,7 @@ internal sealed class ProfileIcons(string dataDirectory)
         Color.FromArgb(128, 77, 70), Color.FromArgb(58, 89, 145), Color.FromArgb(88, 100, 53)
     ];
 
-    public bool HasCustom(Profile profile) => File.Exists(CustomPath(profile));
+    public bool HasCustom(Profile profile) => File.Exists(CustomPath(profile)) || CustomReference(profile) is not null;
 
     public void SetCustom(Profile profile, string source)
     {
@@ -47,15 +47,18 @@ internal sealed class ProfileIcons(string dataDirectory)
         }
 
         LocalFiles.WriteBytes(CustomPath(profile), iconData);
+        EnvironmentSettings.Update(profile, settings => settings with { Icon = null });
     }
 
     public void Reset(Profile profile)
     {
-        if (HasCustom(profile)) File.Delete(CustomPath(profile));
+        File.Delete(CustomPath(profile));
+        EnvironmentSettings.Update(profile, settings => settings with { Icon = null });
     }
 
     public string Resolve(Profile profile)
     {
+        if (CustomReference(profile) is { } configured) return configured;
         var directory = IconDirectory(profile);
         var custom = CustomPath(profile);
         if (File.Exists(custom))
@@ -67,7 +70,6 @@ internal sealed class ProfileIcons(string dataDirectory)
         }
 
         var glyph = StringInfo.GetNextTextElement(profile.Name.TrimStart());
-        if (glyph.Length == 0) glyph = "?";
         var target = Path.Combine(directory, $"initial-v2-{Digest(Encoding.UTF8.GetBytes(glyph))}.ico");
         if (!File.Exists(target))
         {
@@ -77,7 +79,14 @@ internal sealed class ProfileIcons(string dataDirectory)
         return target;
     }
 
-    private string IconDirectory(Profile profile) => Path.Combine(dataDirectory, "Icons", profile.Id.ToString("N"));
+    private static string? CustomReference(Profile profile)
+    {
+        var icon = profile.Settings?.Icon?.Replace('\\', '/');
+        return icon is null || icon.StartsWith(".snowmira/icons/initial-v2-", StringComparison.OrdinalIgnoreCase) ||
+            icon.StartsWith(".snowmira/icons/custom-", StringComparison.OrdinalIgnoreCase)
+            ? null : Path.GetFullPath(icon, profile.Root);
+    }
+    private static string IconDirectory(Profile profile) => Path.Combine(profile.Root, ".snowmira", "icons");
     private string CustomPath(Profile profile) => Path.Combine(IconDirectory(profile), "selected.ico");
 
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes))[..16];

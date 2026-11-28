@@ -45,6 +45,8 @@ bool InjectDll(HANDLE process, HANDLE thread, const std::wstring& dllPath) {
 }
 
 DWORD LaunchClient(const LaunchOptions& options, DWORD& pid) {
+    auto dllPath = ShellDllPath();
+    if (GetFileAttributesW(dllPath.c_str()) == INVALID_FILE_ATTRIBUTES) return ERROR_FILE_NOT_FOUND;
     std::map<std::wstring, std::wstring, EnvironmentOrder> environment;
     auto inherited = GetEnvironmentStringsW();
     if (!inherited) return GetLastError();
@@ -60,8 +62,6 @@ DWORD LaunchClient(const LaunchOptions& options, DWORD& pid) {
     environment[L"SNOWMIRA_PROFILE_NAME"] = options.profileName;
     environment[L"SNOWMIRA_PROFILE_ICON"] = options.iconPath;
     environment[L"SNOWMIRA_LABELS"] = options.labels;
-    if (!options.variable.empty() && !options.key.empty())
-        environment[options.variable] = options.key;
 
     std::vector<wchar_t> block;
     for (const auto& [name, value] : environment) {
@@ -80,13 +80,17 @@ DWORD LaunchClient(const LaunchOptions& options, DWORD& pid) {
     if (!ok) return GetLastError();
 
     DWORD error = ERROR_SUCCESS;
-    if (!InjectDll(process.hProcess, process.hThread, ShellDllPath())) {
+    if (!InjectDll(process.hProcess, process.hThread, dllPath)) {
         error = GetLastError();
         if (!error) error = ERROR_DLL_INIT_FAILED;
         TerminateProcess(process.hProcess, 1);
     } else {
         pid = process.dwProcessId;
-        ResumeThread(process.hThread);
+        if (ResumeThread(process.hThread) == static_cast<DWORD>(-1)) {
+            error = GetLastError();
+            TerminateProcess(process.hProcess, 1);
+            pid = 0;
+        }
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);

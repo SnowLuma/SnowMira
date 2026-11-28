@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { windowAction } from '../bridge';
-import type { Appearance, Preferences, State } from '../model';
+import type { Appearance, Preferences, State, UpdateRelease } from '../model';
 import { DirectoryInput } from './DirectoryInput';
 
 interface Props {
+  app: State['app'];
+  update: UpdateRelease | null | undefined;
+  updatePercent: number;
+  checkUpdate(): void;
+  downloadUpdate(): void;
   preferences: Preferences;
   autoStartEnabled: boolean;
   client: State['client'];
@@ -23,6 +28,7 @@ interface Props {
 }
 
 export function PreferencesPage({
+  app, update, updatePercent, checkUpdate, downloadUpdate,
   preferences,
   autoStartEnabled,
   client,
@@ -101,7 +107,7 @@ export function PreferencesPage({
             />
           </label>
           <label className="preference-row">
-            <span>环境自动管理桌面快捷方式</span>
+            <span>桌面快捷方式</span>
             <input
               id="auto-manage-shortcuts"
               className="switch"
@@ -113,7 +119,7 @@ export function PreferencesPage({
             />
           </label>
           <label className="preference-row">
-            <span>在 Codex 顶栏显示环境名称</span>
+            <span>顶栏显示环境名称</span>
             <input
               id="window-labels"
               className="switch"
@@ -157,6 +163,26 @@ export function PreferencesPage({
               commit={value => changeAppearance({ transparentBackground, backgroundTransparency: value })}/>
           )}
           {!available && <p className="preference-note">当前 Windows 设置或设备不支持透明效果。</p>}
+        </div>
+      </section>
+      <section className="preference-section" aria-labelledby="update-title">
+        <h2 id="update-title">软件更新</h2>
+        <div className="preference-options">
+          <div className="preference-row">
+            <span>{app.version} · {app.installed ? '安装版' : '便携版'}</span>
+            <div className="client-actions">
+              <button disabled={!!busy} onClick={checkUpdate}>{busy === 'check-update' ? '正在检查…' : '检查更新'}</button>
+            </div>
+          </div>
+          {update === null && <p className="preference-note" role="status">已是最新版本</p>}
+          {update && <div className="preference-row">
+            <span>新版本 {update.version} · {(update.size / 1024 / 1024).toFixed(1)} MB</span>
+            <div className="client-actions">
+              <button disabled={!!busy} onClick={downloadUpdate}>
+                {busy === 'download-update' ? `正在下载 ${updatePercent}%` : '下载并打开'}
+              </button>
+            </div>
+          </div>}
         </div>
       </section>
     </article>

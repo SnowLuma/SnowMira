@@ -1,36 +1,34 @@
-#include "Launch.h"
-#include <vector>
+#include "Environment.h"
+#include <shellapi.h>
+#include <winrt/base.h>
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
-
-    std::vector<BYTE> raw;
-    BYTE chunk[4096];
-    DWORD read{};
-    while (ReadFile(input, chunk, sizeof(chunk), &read, nullptr) && read > 0)
-        raw.insert(raw.end(), chunk, chunk + read);
-
-    std::vector<std::wstring> fields;
-    if (raw.size() >= sizeof(wchar_t) && !(raw.size() % sizeof(wchar_t))) {
-        std::wstring text(reinterpret_cast<const wchar_t*>(raw.data()), raw.size() / sizeof(wchar_t));
-        for (size_t offset = 0; offset < text.size();) {
-            auto end = text.find(L'\0', offset);
-            if (end == std::wstring::npos) break;
-            fields.emplace_back(text.substr(offset, end - offset));
-            offset = end + 1;
-        }
-    }
-
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    int count{};
+    auto args = CommandLineToArgvW(GetCommandLineW(), &count);
+    bool report = count == 4 && !wcscmp(args[3], L"--report");
     DWORD result[2]{ERROR_INVALID_PARAMETER, 0};
-    if (fields.size() == 10) {
-        result[0] = LaunchClient({
-            fields[0], fields[1], fields[2], fields[3], fields[4],
-            fields[5], fields[6], fields[7], fields[8], fields[9]
-        }, result[1]);
+    std::wstring message;
+    try {
+        if ((count != 3 && !report) || wcscmp(args[1], L"--environment"))
+            throw winrt::hresult_error(E_INVALIDARG, L"用法：SnowMiraLauncher.exe --environment 环境目录");
+        result[0] = LaunchEnvironment(std::filesystem::path(args[2]).lexically_normal(), result[1]);
+    } catch (const winrt::hresult_error& error) {
+        result[0] = static_cast<DWORD>(error.code().value);
+        message = error.message();
+    } catch (const std::exception&) {
+        result[0] = ERROR_INVALID_DATA;
+        message = L"无法读取或启动环境，请检查环境目录、snowmira.json 和文件权限。";
     }
-
-    DWORD written{};
-    WriteFile(output, result, sizeof(result), &written, nullptr);
+    LocalFree(args);
+    if (report) {
+        DWORD written{};
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), result, sizeof(result), &written, nullptr);
+        auto text = winrt::to_string(message);
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    } else if (result[0]) {
+        if (message.empty()) message = L"无法启动 Codex，Windows 错误码：" + std::to_wstring(result[0]);
+        MessageBoxW(nullptr, message.c_str(), L"SnowMira", MB_OK | MB_ICONERROR);
+    }
     return static_cast<int>(result[0]);
 }

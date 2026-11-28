@@ -30,10 +30,6 @@ internal static class DotEnv
         return entries;
     }
 
-    public static bool HasValue(string text, string key) =>
-        Read(Encoding.UTF8.GetBytes(text), name => name.Equals(key, StringComparison.OrdinalIgnoreCase))
-            .LastOrDefault().Value is { Length: > 0 };
-
     private static bool IsProxyKey(string key) => ProxyKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
 
     public static string ReadProxy(string text) =>

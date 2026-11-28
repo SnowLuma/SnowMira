@@ -11,8 +11,6 @@ struct LaunchOptions {
     std::wstring profileName;
     std::wstring iconPath;
     std::wstring labels;
-    std::wstring variable;
-    std::wstring key;
 };
 
 DWORD LaunchClient(const LaunchOptions& options, DWORD& pid);

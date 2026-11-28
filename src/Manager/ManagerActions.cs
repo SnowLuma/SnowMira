@@ -21,8 +21,10 @@ internal sealed class ManagerActions(
     DesktopRuntime runtime,
     Form owner,
     Func<bool> backdropAttached,
-    Action applyAppearance)
+    Action applyAppearance,
+    IProgress<int> updateProgress)
 {
+    private readonly AppUpdates _updates = new();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private string PreferencesPath => Path.Combine(dataDirectory, "preferences.json");
 
@@ -35,10 +37,18 @@ internal sealed class ManagerActions(
         switch (action)
         {
             case "state":
+                Preferences = await Task.Run(() => ReadPreferences(PreferencesPath));
                 return await StateAsync();
+            case "check-update":
+                return await _updates.CheckAsync();
+            case "download-update":
+                var download = await _updates.DownloadAsync(Path.Combine(dataDirectory, "Updates"), updateProgress);
+                Process.Start(new ProcessStartInfo(download) { UseShellExecute = true })?.Dispose();
+                return download;
             case "pick-codex-path":
                 return PickCodexExecutable();
             case "reset-codex-path":
+                await Task.Run(() => profiles.UpdateLaunchSettings(settings => settings with { CodexExecutable = null }));
                 SavePreferences(Preferences with { CodexExecutable = null });
                 return true;
             case "set-appearance":
@@ -52,8 +62,8 @@ internal sealed class ManagerActions(
                 return await SetWindowLabelsAsync(enabled);
             case "set-auto-manage-shortcuts":
                 var autoShortcuts = Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取快捷方式开关状态。");
+                profiles.SetAllShortcutsEnabled(autoShortcuts);
                 SavePreferences(Preferences with { AutoManageShortcuts = autoShortcuts });
-                if (!autoShortcuts) profiles.DisableAllShortcuts();
                 return autoShortcuts;
             case "set-auto-start":
                 return SetAutoStart(Read<AutoStartRequest>(request));
@@ -70,18 +80,17 @@ internal sealed class ManagerActions(
                 return new { preferences = Preferences, defaultParent = DefaultEnvironmentDirectory };
             case "import":
                 var root = ChooseFolder("选择包含 codex-home 的环境根目录", true);
-                return root is null ? null : new { profiles.Import(root, Preferences.AutoManageShortcuts).Id };
+                return root is null ? null : new { profiles.Import(root, Preferences.AutoManageShortcuts, Preferences.WindowLabelsEnabled, Preferences.CodexExecutable).Id };
             case "organize":
                 var layout = Read<OrganizeRequest>(request).Layout ?? throw new UserError("无法读取目录操作。");
                 profiles.ApplyDirectoryChange(layout);
                 return null;
             case "create":
                 var create = Read<CreateRequest>(request);
-                return new
-                {
-                    profiles.Create(create.Name ?? "", create.Root ?? "", create.Mode ?? "",
-                        create.Model, create.Endpoint, create.GroupId, create.ApiKey, Preferences.AutoManageShortcuts).Id
-                };
+                var created = profiles.Create(create.Name ?? "", create.Root ?? "", create.Mode ?? "",
+                    create.Model, create.Endpoint, create.GroupId, create.ApiKey, Preferences.AutoManageShortcuts,
+                    Preferences.WindowLabelsEnabled, Preferences.CodexExecutable);
+                return new { created.Id, shortcutEnabled = created.ShortcutEnabled };
         }
 
         var id = ReadProfileId(request);
@@ -96,7 +105,7 @@ internal sealed class ManagerActions(
                 return "已从管理列表移除。";
         }
 
-        var profile = profiles.Find(id);
+        var profile = await Task.Run(() => profiles.Find(id));
         return action switch
         {
             "open" => OpenFolder(profile, Read<OpenRequest>(request).Folder),
@@ -113,16 +122,10 @@ internal sealed class ManagerActions(
             "set-shortcut" => profiles.SetShortcutEnabled(id, Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取快捷方式开关状态。")),
             "repair-shortcut" => RepairShortcut(id),
             "locate-shortcut" => LocateShortcut(profile),
-            "start" => await StartProfileAsync(profile),
+            "start" => await runtime.StartAsync(profile),
             "close" => await runtime.CloseAsync(profile),
             _ => throw new UserError("当前操作不可用。")
         };
-    }
-
-    public Task<string> StartProfileAsync(Profile profile)
-    {
-        profile.RequireRoot();
-        return runtime.StartAsync(profile, Preferences.CodexExecutable);
     }
 
     private async Task<object> StateAsync()
@@ -130,18 +133,27 @@ internal sealed class ManagerActions(
         var (registered, groups, ungroupedIndex, descriptions, executable, clientError) = await Task.Run(() =>
         {
             var catalog = profiles.Read();
+            var shortcutErrors = profiles.RestoreMissingShortcuts(catalog);
             var list = catalog.Profiles.ToArray();
+            string? autoPath = null;
+            string? autoError = null;
+            try { autoPath = CodexDesktop.FindExecutable(); }
+            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or IOException
+                or UnauthorizedAccessException or System.Xml.XmlException)
+            { autoError = "暂时无法查询本机 Codex 安装状态。"; }
             string? path = null;
             string? error = null;
-            try { path = CodexDesktop.FindExecutable(Preferences.CodexExecutable); }
+            try { path = Preferences.CodexExecutable is { } configured ? CodexDesktop.ValidateExecutable(configured) : autoPath; }
             catch (UserError e) { error = e.Message; }
-            catch (Exception) { error = "暂时无法查询本机 Codex 安装状态。"; }
-            return (list, catalog.Groups, catalog.UngroupedIndex, list.Select(Describe).ToArray(), path, error);
+            return (list, catalog.Groups, catalog.UngroupedIndex,
+                list.Select(profile => Describe(profile, shortcutErrors.GetValueOrDefault(profile.Id), autoPath, autoError)).ToArray(),
+                path, error ?? (Preferences.CodexExecutable is null ? autoError : null));
         });
         var running = await runtime.RefreshAsync(registered);
         return new
         {
             client = new { executable, error = clientError },
+            app = new { version = AppUpdates.CurrentVersion, installed = AppUpdates.Installed },
             running,
             preferences = Preferences,
             autoStartEnabled = AutoStart.IsEnabled(),
@@ -163,15 +175,17 @@ internal sealed class ManagerActions(
             RestoreDirectory = true
         };
         if (picker.ShowDialog(owner) != DialogResult.OK) return false;
-        SavePreferences(Preferences with { CodexExecutable = CodexDesktop.ValidateExecutable(picker.FileName) });
+        var executable = CodexDesktop.ValidateExecutable(picker.FileName);
+        profiles.UpdateLaunchSettings(settings => settings with { CodexExecutable = executable });
+        SavePreferences(Preferences with { CodexExecutable = executable });
         return true;
     }
 
     private async Task<bool> SetWindowLabelsAsync(bool enabled)
     {
-        if (Preferences.WindowLabelsEnabled == enabled) return enabled;
+        await Task.Run(() => profiles.UpdateLaunchSettings(settings => settings with { WindowLabelsEnabled = enabled }));
         SavePreferences(Preferences with { WindowLabelsEnabled = enabled });
-        await runtime.SetLabels(enabled);
+        await runtime.RefreshAsync();
         return enabled;
     }
 
@@ -241,14 +255,14 @@ internal sealed class ManagerActions(
         };
         if (picker.ShowDialog(owner) != DialogResult.OK) return null;
         icons.SetCustom(profile, picker.FileName);
-        shortcuts.UpdateIcon(profile);
+        shortcuts.UpdateIcon(profiles.Find(profile.Id));
         return "已更新环境图标。";
     }
 
     private string ResetIcon(Profile profile)
     {
         icons.Reset(profile);
-        shortcuts.UpdateIcon(profile);
+        shortcuts.UpdateIcon(profiles.Find(profile.Id));
         return "已恢复环境名首字图标。";
     }
 
@@ -291,7 +305,7 @@ internal sealed class ManagerActions(
 
     private string RepairShortcut(Guid id)
     {
-        profiles.RepairShortcut(id);
+        profiles.SetShortcutEnabled(id, true);
         return "已修复桌面快捷方式。";
     }
 
@@ -306,27 +320,24 @@ internal sealed class ManagerActions(
 
     private string SetKey(Profile profile, SetKeyRequest request)
     {
-        profile.RequireRoot();
-        var text = LocalFiles.ReadText(profile.ConfigPath);
-        ProfileKeys.Save(profile, ProfileConfig.Parse(text), request.Key ?? "");
+        ProfileConfig.SaveApiKey(profile, request.Key ?? "");
         return runtime.Status.Pids.ContainsKey(profile.Id)
             ? "API 密钥已保存。重启此环境的 Codex 后生效。"
             : "API 密钥已保存。";
     }
 
-    private object Describe(Profile profile)
+    private object Describe(Profile profile, string? shortcutError, string? autoExecutable, string? autoError)
     {
         ProfileConfig? config = null;
-        string? error = null;
+        string? error = profile.LoadError;
         string? keyState = null;
         var exists = Directory.Exists(profile.Root);
-        if (exists)
+        if (exists && error is null)
         {
             try
             {
                 config = ProfileConfig.Read(profile);
-                if (config.EnvKey is not null)
-                    keyState = ProfileKeys.Status(profile, config);
+                if (config.Mode == "api-key") keyState = config.HasApiKey ? "saved" : "missing";
             }
             catch (UserError exception) { error = exception.Message; }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -334,9 +345,17 @@ internal sealed class ManagerActions(
                 error = "当前配置或凭据文件无法读取。";
             }
         }
-        else
+        else if (!exists)
         {
             error = "找不到环境目录。";
+        }
+
+        var executable = autoExecutable;
+        var clientError = autoError;
+        if (profile.Settings?.CodexExecutable is { } configured)
+        {
+            try { executable = CodexDesktop.ValidateExecutable(configured); clientError = null; }
+            catch (UserError e) { executable = null; clientError = e.Message; }
         }
 
         return new
@@ -346,13 +365,15 @@ internal sealed class ManagerActions(
             profile.Root,
             profile.GroupId,
             customIcon = icons.HasCustom(profile),
-            shortcutEnabled = profile.ManageShortcut,
+            profile.ShortcutEnabled,
+            shortcutError,
+            client = new { executable, error = clientError },
             paths = new { home = profile.Home, desktop = profile.UserData, workspace = profile.Workspace },
             exists,
             config?.Model,
             config?.Mode,
             endpoint = config?.DisplayUrl,
-            keyState = config?.EnvKey is not null && keyState is null ? "unreadable" : keyState,
+            keyState,
             error
         };
     }

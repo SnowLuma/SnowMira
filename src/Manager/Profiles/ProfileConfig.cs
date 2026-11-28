@@ -3,7 +3,7 @@ using Tomlyn.Model;
 
 namespace SnowMira;
 
-internal sealed record ProfileConfig(string? Model, string Provider, string? BaseUrl, string? EnvKey, string Mode)
+internal sealed record ProfileConfig(string? Model, string? BaseUrl, string Mode, bool HasApiKey)
 {
     public const string OfficialApiUrl = "https://api.openai.com/v1";
 
@@ -20,11 +20,11 @@ internal sealed record ProfileConfig(string? Model, string Provider, string? Bas
         var providers = GetTable(config, "model_providers");
         var current = GetTable(providers, provider);
         var apiUrl = GetString(current, "base_url") ?? (provider == "openai" ? GetString(config, "openai_base_url") : null);
-        var envKey = ProviderKey(current);
-        var mode = envKey is not null || GetString(config, "forced_login_method") == "api" ? "api-key"
+        var token = GetString(current, "experimental_bearer_token");
+        var mode = token is not null ? "api-key"
             : provider == "openai" && GetString(config, "chatgpt_base_url") is null && apiUrl is null ? "oauth"
             : "external";
-        return new ProfileConfig(GetString(config, "model"), provider, apiUrl, envKey, mode);
+        return new ProfileConfig(GetString(config, "model"), apiUrl, mode, !string.IsNullOrWhiteSpace(token));
     }
 
     public static string SetConnection(string original, string mode, string? model, string? endpoint)
@@ -49,7 +49,7 @@ internal sealed record ProfileConfig(string? Model, string Provider, string? Bas
         }
         else if (mode == "api-key")
         {
-            ConfigureApiKey(config, Describe(config), ValidateEndpoint(endpoint));
+            ConfigureApiKey(config, ValidateEndpoint(endpoint));
         }
         else
         {
@@ -59,20 +59,22 @@ internal sealed record ProfileConfig(string? Model, string Provider, string? Bas
         return Toml.FromModel(config);
     }
 
-    private static void ConfigureApiKey(TomlTable config, ProfileConfig previous, string endpoint)
+    private static void ConfigureApiKey(TomlTable config, string endpoint)
     {
         var providers = GetTable(config, "model_providers") ?? new TomlTable();
-        var provider = previous.EnvKey is null ? "environment_manager" : previous.Provider;
+        var current = GetString(config, "model_provider");
+        var provider = current is null or "openai" ? "snowmira" : current;
         var selected = GetTable(providers, provider) ?? new TomlTable
         {
             ["name"] = endpoint == OfficialApiUrl ? "OpenAI API" : "Custom Responses API",
-            ["env_key"] = "CODEX_PROVIDER_API_KEY",
             ["wire_api"] = "responses",
-            ["requires_openai_auth"] = false,
             ["supports_websockets"] = false
         };
-        if (!UrlEquals(GetString(selected, "base_url"), endpoint))
-            selected["base_url"] = endpoint;
+        selected.Remove("env_key");
+        selected["requires_openai_auth"] = false;
+        if (!selected.ContainsKey("experimental_bearer_token") || !UrlEquals(GetString(selected, "base_url"), endpoint))
+            selected["experimental_bearer_token"] = "";
+        selected["base_url"] = endpoint;
         providers[provider] = selected;
         config["model_providers"] = providers;
         config["model_provider"] = provider;
@@ -90,6 +92,20 @@ internal sealed record ProfileConfig(string? Model, string Provider, string? Bas
         }
     }
 
+    public static void SaveApiKey(Profile profile, string key)
+    {
+        profile.RequireRoot();
+        key = LocalFiles.RequireText(key, 8192, "请输入有效的 API 密钥。");
+        var config = ParseTable(LocalFiles.ReadText(profile.ConfigPath));
+        var provider = GetString(config, "model_provider") ?? "openai";
+        var selected = GetTable(GetTable(config, "model_providers"), provider)
+            ?? throw new UserError("请先配置 API 接入方式。");
+        selected.Remove("env_key");
+        selected["experimental_bearer_token"] = key;
+        selected["requires_openai_auth"] = false;
+        LocalFiles.WriteText(profile.ConfigPath, Toml.FromModel(config));
+    }
+
     private static string ValidateEndpoint(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return OfficialApiUrl;
@@ -100,9 +116,6 @@ internal sealed record ProfileConfig(string? Model, string Provider, string? Bas
 
     private static bool UrlEquals(string? stored, string endpoint) =>
         Uri.TryCreate(stored, UriKind.Absolute, out var uri) && uri.AbsoluteUri.TrimEnd('/') == endpoint;
-
-    private static string? ProviderKey(TomlTable? table) =>
-        Get(table, "requires_openai_auth") is true ? null : GetString(table, "env_key");
 
     private static object? Get(TomlTable? table, string key) => table?.TryGetValue(key, out var value) == true ? value : null;
     private static TomlTable? GetTable(TomlTable? table, string key) => Get(table, key) as TomlTable;

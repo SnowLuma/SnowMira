@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace SnowMira;
@@ -6,51 +7,67 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true, IgnoreReadOnlyProperties = true, RespectRequiredConstructorParameters = true
+        WriteIndented = true, RespectRequiredConstructorParameters = true
     };
     public string DefaultParent => Path.Combine(directory, "Environments");
     private string IndexPath => Path.Combine(directory, "profiles.json");
+    private sealed record Entry(Guid Id, string Root, Guid? GroupId = null);
+    private sealed record Index(List<Entry> Profiles, List<ProfileGroup> Groups, int? UngroupedIndex = null);
 
     public ProfileCatalog Read()
     {
-        var catalog = LocalFiles.ReadJson<ProfileCatalog>(IndexPath, JsonOptions);
-        if (catalog is null) return new([], []);
-        if (catalog.Profiles is null || catalog.Groups is null)
+        var index = LocalFiles.ReadJson<Index>(IndexPath, JsonOptions);
+        if (index is null) return new([], []);
+        if (index.Profiles is null || index.Groups is null)
             throw new JsonException("The environment catalog requires profiles and groups.");
+        var catalog = new ProfileCatalog([], index.Groups, index.UngroupedIndex);
+        foreach (var entry in index.Profiles)
+            catalog.Profiles.Add(LoadEnvironment(new(entry.Id, Path.GetFileName(entry.Root), entry.Root, entry.GroupId)));
         return catalog;
+    }
+
+    internal static Profile LoadEnvironment(Profile profile)
+    {
+        profile = profile with { LoadError = null };
+        try
+        {
+            profile.RequireRoot();
+            var settings = EnvironmentSettings.Read(profile.Root)
+                ?? throw new UserError("找不到环境的 snowmira.json，请重新导入环境。");
+            if (settings.Id != profile.Id) throw new UserError("snowmira.json 的环境标识与索引不一致，请重新导入。");
+            return settings.Apply(profile);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or UserError)
+        {
+            return profile with { LoadError = error is UserError ? error.Message : "无法读取环境的 snowmira.json，请检查文件和权限。" };
+        }
     }
 
     public Profile Find(Guid id) => Read().Profiles.Find(profile => profile.Id == id)
         ?? throw new UserError("找不到这套环境，请刷新列表。");
 
-    public Profile Import(string root, bool createShortcut = true)
+    public Profile Import(string root, bool createShortcut = true, bool labels = true, string? executable = null)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var catalog = Read();
         var profiles = catalog.Profiles;
         var previous = profiles.Find(profile => PathsEqual(profile.Root, root));
-        if (previous is not null)
+        if (previous is { LoadError: null })
             return previous;
 
         if (!Directory.Exists(Path.Combine(root, "codex-home")))
             throw new UserError("请选择包含 codex-home 的环境根目录。");
-        CheckRoot(profiles, root);
-        var profile = new Profile(Guid.NewGuid(), Path.GetFileName(root), root, ShortcutEnabled: createShortcut);
-        if (!createShortcut)
-        {
-            profiles.Add(profile);
-            Save(catalog);
-            return profile;
-        }
-        return shortcuts.Create(profile, linked =>
-        {
-            profiles.Add(linked);
-            Save(catalog);
-        });
+        CheckRoot(profiles.Where(profile => profile != previous).ToList(), root);
+        var settings = EnvironmentSettings.Read(root) ?? new(previous?.Id ?? Guid.NewGuid(), Path.GetFileName(root), createShortcut, labels, executable);
+        if (profiles.Any(profile => profile != previous && profile.Id == settings.Id))
+            throw new UserError("已有相同标识的环境，请勿同时导入同一环境的副本。");
+        var profile = settings.Apply(new Profile(settings.Id, settings.Name, root, previous?.GroupId));
+        if (previous is not null) profiles.Remove(previous);
+        return Add(catalog, profile);
     }
 
     public Profile Create(string name, string root, string mode, string? model, string? endpoint,
-        Guid? groupId, string? apiKey = null, bool createShortcut = true)
+        Guid? groupId, string? apiKey = null, bool createShortcut = true, bool labels = true, string? executable = null)
     {
         name = ValidateName(name);
         var config = ProfileConfig.SetConnection("", mode, model, endpoint);
@@ -64,7 +81,9 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
         if (groupId is not null && !catalog.Groups.Exists(group => group.Id == groupId))
             throw new UserError("找不到这个分组，请刷新列表。");
         CheckRoot(catalog.Profiles, root);
-        var profile = new Profile(Guid.NewGuid(), name, root, groupId, ShortcutEnabled: createShortcut);
+        var id = Guid.NewGuid();
+        var profile = new Profile(id, name, root, groupId, ShortcutEnabled: createShortcut,
+            Settings: new(id, name, createShortcut, labels, executable));
         var createdRoot = !Directory.Exists(root);
         if (!createdRoot && Directory.EnumerateFileSystemEntries(root).Any())
             throw new UserError("环境目录已有文件，请选择空目录或输入新的目录。");
@@ -74,18 +93,8 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
             EnsureLayout(profile);
             File.WriteAllText(profile.ConfigPath, config);
             if (!string.IsNullOrWhiteSpace(apiKey))
-                ProfileKeys.Save(profile, ProfileConfig.Parse(config), apiKey);
-            if (!createShortcut)
-            {
-                catalog.Profiles.Add(profile);
-                Save(catalog);
-                return profile;
-            }
-            return shortcuts.Create(profile, linked =>
-            {
-                catalog.Profiles.Add(linked);
-                Save(catalog);
-            });
+                ProfileConfig.SaveApiKey(profile, apiKey);
+            return Add(catalog, profile);
         }
         catch
         {
@@ -94,6 +103,7 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
             else
             {
                 File.Delete(profile.ConfigPath);
+                File.Delete(Path.Combine(root, "snowmira.json"));
                 foreach (var path in new[] { profile.Home, profile.UserData, profile.Workspace })
                     if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);
             }
@@ -129,80 +139,82 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
 
     public void Rename(Guid id, string name)
     {
-        var catalog = Read();
-        var index = FindProfileIndex(catalog.Profiles, id);
-        var previous = catalog.Profiles[index];
+        var previous = Find(id);
         var renamed = previous with { Name = ValidateName(name) };
         if (renamed == previous) return;
-        void Commit(Profile updated)
+        void Commit() => EnvironmentSettings.Update(previous, settings => settings with { Name = renamed.Name });
+        if (previous.ShortcutEnabled)
+            shortcuts.Remove(shortcuts.Find(previous), () => shortcuts.Create(renamed, Commit));
+        else
         {
-            catalog.Profiles[index] = updated;
-            Save(catalog);
+            shortcuts.Prepare(renamed);
+            Commit();
         }
-        if (shortcuts.Find(previous) is { } path)
-            shortcuts.Remove(path, () => shortcuts.Create(renamed, Commit));
-        else Commit(renamed);
     }
 
     public void Unlink(Guid id)
     {
         var catalog = Read();
-        var index = FindProfileIndex(catalog.Profiles, id);
-        var path = shortcuts.Find(catalog.Profiles[index]);
-        catalog.Profiles.RemoveAt(index);
+        var profile = catalog.Profiles.Find(profile => profile.Id == id)
+            ?? throw new UserError("找不到这套环境，请刷新列表。");
+        var path = shortcuts.Find(profile);
+        catalog.Profiles.Remove(profile);
         shortcuts.Remove(path, () => Save(catalog));
     }
 
     public bool SetShortcutEnabled(Guid id, bool enabled)
     {
-        var catalog = Read();
-        var index = FindProfileIndex(catalog.Profiles, id);
-        var previous = catalog.Profiles[index];
-        var next = previous with { ShortcutEnabled = enabled };
-        void Commit(Profile updated)
-        {
-            catalog.Profiles[index] = updated;
-            Save(catalog);
-        }
-        if (enabled)
-            shortcuts.Ensure(next, Commit);
-        else
-            shortcuts.Remove(shortcuts.Find(previous), () => Commit(next with { ShortcutFile = null }));
+        SetShortcutEnabled(Find(id), enabled);
         return enabled;
     }
 
-    public void RepairShortcut(Guid id)
+    private void SetShortcutEnabled(Profile profile, bool enabled)
     {
-        var catalog = Read();
-        var index = FindProfileIndex(catalog.Profiles, id);
-        var next = catalog.Profiles[index] with { ShortcutEnabled = true };
-        shortcuts.Ensure(next, updated =>
-        {
-            catalog.Profiles[index] = updated;
-            Save(catalog);
-        });
+        void Commit() => EnvironmentSettings.Update(profile, settings => settings with { ShortcutEnabled = enabled });
+        if (enabled)
+            shortcuts.Ensure(profile, Commit);
+        else
+            shortcuts.Remove(shortcuts.Find(profile), Commit);
     }
 
-    public void DisableAllShortcuts()
+    public void SetAllShortcutsEnabled(bool enabled)
     {
-        var catalog = Read();
-        var changed = false;
-        for (int i = 0; i < catalog.Profiles.Count; i++)
+        var failures = new List<string>();
+        foreach (var profile in Read().Profiles)
         {
-            var current = catalog.Profiles[i];
-            var path = shortcuts.Find(current);
-            if (path is null && current.ShortcutEnabled == false && current.ShortcutFile is null)
-                continue;
-            var index = i;
-            shortcuts.Remove(path, () =>
+            try { SetShortcutEnabled(profile, enabled); }
+            catch (Exception error) when (IsShortcutError(error))
             {
-                catalog.Profiles[index] = current with { ShortcutEnabled = false, ShortcutFile = null };
-                Save(catalog);
-            });
-            changed = true;
+                failures.Add(profile.Name);
+            }
         }
-        if (changed) Save(catalog);
+        if (failures.Count > 0)
+            throw new UserError($"以下环境的桌面快捷方式未能{(enabled ? "开启" : "关闭")}：{string.Join("、", failures)}。请检查桌面目录权限、文件占用或只读属性后重试。");
     }
+
+    // Reconcile on startup/refresh without rewriting healthy links or enabling opted-out profiles.
+    public Dictionary<Guid, string> RestoreMissingShortcuts(ProfileCatalog catalog)
+    {
+        var errors = new Dictionary<Guid, string>();
+        foreach (var current in catalog.Profiles)
+        {
+            if (current.LoadError is not null) continue;
+            try
+            {
+                if (current.ShortcutEnabled && shortcuts.NeedsUpdate(current))
+                    SetShortcutEnabled(current, true);
+                else shortcuts.Prepare(current);
+            }
+            catch (Exception error) when (IsShortcutError(error))
+            {
+                errors[current.Id] = "无法恢复桌面快捷方式，请检查桌面目录权限、文件占用或只读属性后点击修复。";
+            }
+        }
+        return errors;
+    }
+
+    private static bool IsShortcutError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or COMException or UserError;
 
     public void ApplyDirectoryChange(DirectoryLayout next)
     {
@@ -241,12 +253,33 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), StringComparison.OrdinalIgnoreCase);
 
-    private void Save(ProfileCatalog catalog) => LocalFiles.WriteText(IndexPath, JsonSerializer.Serialize(catalog, JsonOptions));
-
-    private static int FindProfileIndex(List<Profile> profiles, Guid id)
+    public void UpdateLaunchSettings(Func<EnvironmentSettings, EnvironmentSettings> update)
     {
-        var index = profiles.FindIndex(profile => profile.Id == id);
-        return index >= 0 ? index : throw new UserError("找不到这套环境，请刷新列表。");
+        foreach (var profile in Read().Profiles)
+            EnvironmentSettings.Update(profile, update);
+    }
+
+    private void Save(ProfileCatalog catalog) => LocalFiles.WriteText(IndexPath, JsonSerializer.Serialize(new
+    {
+        profiles = catalog.Profiles.Select(profile => new { profile.Id, profile.Root, profile.GroupId }),
+        catalog.Groups, catalog.UngroupedIndex
+    }, JsonOptions));
+
+    private Profile Add(ProfileCatalog catalog, Profile profile)
+    {
+        profile.Settings!.Save(profile.Root);
+        void Commit()
+        {
+            catalog.Profiles.Add(profile);
+            Save(catalog);
+        }
+        if (profile.ShortcutEnabled) shortcuts.Create(profile, Commit);
+        else
+        {
+            shortcuts.Prepare(profile);
+            Commit();
+        }
+        return profile;
     }
 
     private static string ValidateGroupName(List<ProfileGroup> groups, string name)

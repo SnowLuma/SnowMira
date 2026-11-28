@@ -1,18 +1,21 @@
 export interface Group { id: string; name: string }
 export interface Profile extends Group {
-  root: string; groupId: string | null; customIcon: boolean; shortcutEnabled: boolean;
+  root: string; groupId: string | null; customIcon: boolean; shortcutEnabled: boolean; shortcutError: string | null;
   paths: { home: string; desktop: string; workspace: string }; exists: boolean;
+  client: { executable: string | null; error: string | null };
   model: string | null; mode: keyof typeof accessModes | null; endpoint: string | null;
-  keyState: 'missing' | 'saved' | 'dotenv' | 'unreadable' | null;
+  keyState: 'missing' | 'saved' | null;
   error: string | null;
 }
 export interface Running { pids: Record<string, number>; error: string | null; version: number }
 export interface Preferences { windowLabelsEnabled: boolean; transparentBackground: boolean; backgroundTransparency: number; codexExecutable: string | null; environmentDirectory: string | null; autoStartPrompted: boolean; customBackground: string | null; autoManageShortcuts: boolean }
 export type Appearance = Pick<Preferences, 'transparentBackground' | 'backgroundTransparency'>;
 export interface State {
+  app: { version: string; installed: boolean };
   profiles: Profile[]; groups: Group[]; ungroupedIndex: number | null; client: { executable: string | null; error: string | null };
   running: Running; preferences: Preferences; autoStartEnabled: boolean; backdropAvailable: boolean; defaultParent: string;
 }
+export interface UpdateRelease { version: string; size: number }
 export const accessModes = { 'api-key': 'API Key 接入', oauth: '官方 OAuth', external: '自定义配置' } as const;
 export const ungrouped = { id: 'ungrouped', name: '未分组' };
 

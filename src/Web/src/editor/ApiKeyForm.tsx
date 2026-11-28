@@ -23,7 +23,6 @@ export function ApiKeyForm({ profile, close, saved }: EditorActions & { profile:
         <button type="button" className="text-button" aria-controls="api-key-value" aria-label={visible ? '隐藏密钥' : '显示密钥'}
           onClick={() => setVisible(!visible)}>{visible ? '隐藏' : '显示'}</button>
       </div>
-      <small className="env-path">明文保存在当前环境的 codex-home/provider-key.json</small>
     </div></>}
   </FormPage>;
 }
