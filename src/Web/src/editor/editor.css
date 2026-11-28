@@ -1,0 +1,91 @@
+.editor-route, .form-page, .form-page form { height: 100%; min-height: 0; }
+.form-page {
+  --form-accent: #20565c;
+  width: min(100%, 1240px); margin-inline: auto;
+  padding: 16px clamp(20px, 3.2vw, 44px) 0; color: #192f35;
+}
+.form-page form { display: flex; flex-direction: column; }
+.form-header { flex: none; padding-bottom: 20px; border-bottom: 1px solid var(--edge); }
+.form-title { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 20px; }
+.form-title h1 { margin: 0; font-size: clamp(28px, 3.3vw, 43px); line-height: 1.2; font-weight: 520; letter-spacing: -.045em; }
+.form-title .button { flex: none; }
+.form-error { margin: 9px 0 0; font-size: 12px; line-height: 1.55; color: var(--danger); overflow-wrap: anywhere; }
+.form-scroll { min-height: 0; overflow: auto; scrollbar-width: thin; }
+.form-fields { display: grid; gap: 16px; padding: 22px 2px 36px; }
+.form-fields > label, .form-fields > .key-target, #api-key-page .form-fields > div, #unlink-description { width: min(100%, 720px); }
+#toml-page .form-fields > label, #env-page .form-fields > label { width: 100%; }
+.editor-section { display: grid; grid-template-columns: minmax(110px, .4fr) minmax(0, 1fr); align-items: baseline; gap: 20px; }
+.editor-section + .editor-section { padding-top: 22px; border-top: 1px solid var(--line); }
+.editor-section h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.editor-section:not(:has(h2)) { grid-template-columns: minmax(0, 720px); }
+.environment-location, .connection-fields { display: grid; gap: 13px; min-width: 0; width: min(100%, 720px); }
+.environment-identity { display: grid; gap: 16px; }
+.environment-identity label, .environment-directory, .connection-row {
+  display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 6px 12px;
+}
+.form-fields label, .connection-row > span { min-width: 0; font-size: 13px; line-height: 1.5; font-weight: 500; }
+.form-fields :where(input:not([type="radio"]), select, textarea) {
+  min-height: 36px; min-width: 0; padding: 7px 2px;
+  font-size: 13px; font-weight: 400;
+}
+.form-fields :is(input, textarea)::placeholder { color: #536772; }
+.environment-identity :is(input, select), .connection-row input { margin: 0; }
+.environment-directory .text-button { grid-column: 2; justify-self: start; padding: 0; }
+.mode-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.mode-options label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 2px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+.mode-options input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+.mode-options span { font-weight: 450; }
+.mode-options label:not(:has(input:checked)):hover { color: var(--text); }
+.mode-options label:has(input:checked) {
+  border-bottom-color: var(--form-accent);
+  color: #193c40;
+}
+.mode-options label:has(input:checked) span { font-weight: 620; }
+.mode-options label:has(input:focus-visible) { outline: 2px solid var(--form-accent); outline-offset: 2px; border-radius: 2px; }
+.env-path, .key-target .path { font: 12px/1.5 var(--mono); color: var(--muted); }
+.env-path { display: block; overflow-wrap: anywhere; user-select: text; }
+.form-fields textarea { min-height: 8em; resize: vertical; font: 13px/1.55 var(--mono); }
+.key-target { display: grid; gap: 4px; }
+.key-target strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.key-input { position: relative; }
+.key-input input { padding-right: 54px; font-family: var(--mono); }
+.key-input input::-ms-reveal { display: none; }
+.key-input .text-button { position: absolute; inset: 1px 4px 1px auto; }
+#unlink-description { line-height: 1.65; overflow-wrap: anywhere; }
+.manage-list { max-width: 760px; }
+@media (max-width: 800px) {
+  .editor-section { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-width: 500px) {
+  .form-page { padding-inline: 14px; }
+}
+@media (max-width: 360px) {
+  .environment-identity label, #create-group-field, .environment-directory, .connection-row { grid-template-columns: minmax(0, 1fr); }
+  .environment-directory .text-button { grid-column: 1; }
+}

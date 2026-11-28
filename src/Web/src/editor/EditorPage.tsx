@@ -1,0 +1,24 @@
+import type { State } from '../model';
+import { ApiKeyForm } from './ApiKeyForm';
+import { ConnectionForm } from './ConnectionForm';
+import { ProfileForm } from './ProfileForm';
+import { ProxyForm } from './ProxyForm';
+import { SettingsForm } from './SettingsForm';
+import type { EditorActions, Editor } from './types';
+
+export function EditorPage({ editor, state, ...actions }: EditorActions & { editor: Editor; state: State }) {
+  switch (editor.kind) {
+    case 'proxy':
+      return <ProxyForm {...actions} profile={editor.profile} value={editor.value} />;
+    case 'env':
+    case 'toml':
+      return <SettingsForm {...actions} editor={editor} />;
+    case 'set-key':
+      return <ApiKeyForm {...actions} profile={editor.profile} />;
+    case 'create':
+      return <ConnectionForm {...actions} profile={editor.profile} groups={state.groups} defaultParent={state.defaultParent} />;
+    case 'rename':
+    case 'unlink':
+      return <ProfileForm {...actions} profile={editor.profile} kind={editor.kind} />;
+  }
+}

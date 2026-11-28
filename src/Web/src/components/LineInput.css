@@ -1,0 +1,40 @@
+.line-input,
+.line-field {
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.line-input:focus-visible,
+.line-field:focus-within {
+  outline: 0;
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+.line-input[aria-invalid="true"] {
+  border-bottom-color: var(--danger);
+  box-shadow: inset 0 -1px 0 var(--danger);
+}
+
+.line-field input {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+}
+
+.line-field input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .line-input:focus-visible,
+  .line-field:focus-within {
+    outline: 2px solid Highlight;
+  }
+}
