@@ -5,6 +5,7 @@ type EventData = { type: 'window-state'; maximized: boolean; backdropAvailable: 
 type Reply = { requestId: string; ok: boolean; result?: unknown; error?: string };
 interface WebView {
   postMessage(message: object): void;
+  postMessageWithAdditionalObjects(message: object, additionalObjects: File[]): void;
   addEventListener(name: 'message', listener: (event: MessageEvent<EventData | Reply>) => void): void;
 }
 declare global { interface Window { chrome?: { webview?: WebView } } }
@@ -25,12 +26,16 @@ export function subscribe(listener: (data: EventData) => void) {
 }
 export function windowAction(action: string, fields: object = {}) { channel?.postMessage({ action, ...fields }); }
 export function pickDirectory(path: string) { return send<string | null>('pick-directory', { path }); }
-export function send<T>(action: string, fields: object = {}): Promise<T> {
+export function send<T>(action: string, fields: object = {}, files?: File[]): Promise<T> {
   if (!channel) return Promise.reject(new Error('请通过 Windows 程序打开此界面。'));
   const requestId = String(++serial);
   return new Promise((resolve, reject) => {
     pending.set(requestId, reply => reply.ok ? resolve(reply.result as T) : reject(new Error(reply.error)));
-    try { channel.postMessage({ requestId, action, ...fields }); }
+    try {
+      const message = { requestId, action, ...fields };
+      if (files) channel.postMessageWithAdditionalObjects(message, files);
+      else channel.postMessage(message);
+    }
     catch (error) { pending.delete(requestId); reject(error); }
   });
 }

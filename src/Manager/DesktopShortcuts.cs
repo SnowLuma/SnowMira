@@ -4,9 +4,25 @@ namespace SnowMira;
 
 internal sealed class DesktopShortcuts(string desktop, string executable, ProfileIcons icons)
 {
+    private const string DescriptionPrefix = "SnowMira 环境 ";
     private string Launcher => Path.Combine(Path.GetDirectoryName(executable)!, "SnowMiraLauncher.exe");
     private static string Arguments(Profile profile) => $"--environment \"{Path.TrimEndingDirectorySeparator(profile.Root)}\"";
-    private static string Description(Guid id) => $"SnowMira 环境 {id:D}";
+    private static string Description(Guid id) => $"{DescriptionPrefix}{id:D}";
+
+    public static Guid ReadProfileId(string path)
+    {
+        if (string.Equals(Path.GetExtension(path), ".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var description = WithLink<string>(path, link => link.Description);
+                if (description.StartsWith(DescriptionPrefix, StringComparison.Ordinal) &&
+                    Guid.TryParseExact(description.AsSpan(DescriptionPrefix.Length), "D", out var id)) return id;
+            }
+            catch (COMException) { }
+        }
+        throw new UserError("请拖入 SnowMira 环境快捷方式。");
+    }
 
     private static T WithLink<T>(string path, Func<dynamic, T> action)
     {

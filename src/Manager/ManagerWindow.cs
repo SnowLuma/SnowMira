@@ -155,7 +155,10 @@ internal sealed partial class ManagerWindow : Form
             if (requestId is null) return;
             if (_busy) throw new UserError("上一项操作正在处理，请稍后重试。");
             _busy = acquired = true;
-            var result = await _actions.DispatchAsync(action, request);
+            var result = action == "open-shortcut"
+                ? await _actions.OpenShortcutAsync(args.AdditionalObjects is [CoreWebView2File file]
+                    ? file.Path : throw new UserError("请拖入一个 SnowMira 环境快捷方式。"))
+                : await _actions.DispatchAsync(action, request);
             Reply(new { requestId, ok = true, result });
         }
         catch (Exception exception) when (requestId is not null)

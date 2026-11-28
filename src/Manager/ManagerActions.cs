@@ -32,6 +32,14 @@ internal sealed class ManagerActions(
     public string DefaultEnvironmentDirectory => Preferences.EnvironmentDirectory ?? profiles.DefaultParent;
     public int EffectiveTransparency => Preferences.TransparentBackground ? Preferences.BackgroundTransparency : 0;
 
+    public Task<Guid> OpenShortcutAsync(string path) => Task.Run(() =>
+    {
+        var id = DesktopShortcuts.ReadProfileId(path);
+        if (!profiles.Read().Profiles.Any(profile => profile.Id == id))
+            throw new UserError("此环境尚未导入。");
+        return id;
+    });
+
     public async Task<object?> DispatchAsync(string? action, JsonElement request)
     {
         switch (action)

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { pickDirectory, send, subscribe, windowAction } from './bridge';
 import { Detail, type ProfileAction } from './components/Detail';
 import { PreferencesPage } from './components/PreferencesPage';
@@ -67,6 +67,24 @@ export function App() {
       if (state) setToast({ message, error: true });
       else setLoadError(message);
     }
+  }
+
+  function dragOver(e: DragEvent) {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = busy || editor ? 'none' : 'link';
+  }
+
+  function dropShortcut(e: DragEvent) {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    if (busy || editor) return;
+    const files = Array.from(e.dataTransfer.files);
+    void run('open-shortcut', async () => {
+      const id = await send<string>('open-shortcut', {}, files);
+      await refresh(id);
+      setSettingsOpen(false);
+    });
   }
 
   useEffect(() => {
@@ -303,7 +321,7 @@ export function App() {
           </button>
         </div>
       )}
-      <main className="page-route" ref={routeRef}>
+      <main className="page-route" ref={routeRef} onDragOver={dragOver} onDrop={dropShortcut}>
         {!state && !loadError && (
           <section className="loading" role="status">
             <span className="spinner" />
