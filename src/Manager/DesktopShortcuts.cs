@@ -54,7 +54,11 @@ internal sealed class DesktopShortcuts(string desktop, string executable, Profil
                 return;
             }
         }
-        finally { File.Delete(temporary); }
+        finally
+        {
+            File.Delete(temporary);
+            NotifyDesktop();
+        }
     }
 
     private bool IsOwned(string path, Profile profile)
@@ -118,5 +122,12 @@ internal sealed class DesktopShortcuts(string desktop, string executable, Profil
         try { commit(); }
         catch { File.Move(backup, path); throw; }
         File.Delete(backup);
+        NotifyDesktop();
     }
+
+    private void NotifyDesktop() => SHChangeNotify(0x1000 /* SHCNE_UPDATEDIR */,
+        0x3005 /* SHCNF_PATHW | SHCNF_FLUSHNOWAIT */, desktop, IntPtr.Zero);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(int eventId, uint flags, string item, IntPtr unused);
 }
