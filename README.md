@@ -2,11 +2,15 @@
 
 # SnowMira
 
-**让多个 Chatgpt 工作环境在单机上并行无扰运行**
+**让多个 ChatGPT 工作环境在单机上运行**
 
 </div>
 
-## Design
+## Description
+
+可创建多个隔离的 ChatGPT 客户端，桌面拥有不同的入口，避免了传统 Switch 类切换中转和官方账号的过程，同时保留多个环境并互相隔离，具备独立托盘与标识。
+
+## Architecture
 
 ```text
 +-----------------------------------+
@@ -23,6 +27,6 @@
 |      Runtime Library              |   C++20 (Win32 / GDI+ / DWM / Shell API)
 |      SnowMiraShell.dll            |   运行在 ChatGPT.exe 进程内
 +-----------------------------------+
-```
-# Code
-由 Gpt / Gemini
+
+## Implementation
+由 GPT / Gemini 辅助完成
