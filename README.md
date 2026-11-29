@@ -27,6 +27,7 @@
 |      Runtime Library              |   C++20 (Win32 / GDI+ / DWM / Shell API)
 |      SnowMiraShell.dll            |   运行在 ChatGPT.exe 进程内
 +-----------------------------------+
+```
 
 ## Implementation
 由 GPT / Gemini 辅助完成
