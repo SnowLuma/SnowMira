@@ -4,7 +4,7 @@
     <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>false</UseWPF>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <RepositoryUrl>https://github.com/SnowLuma/SnowMira</RepositoryUrl>
     <InstallerId>6C0B8E54-3F0D-4C5B-9A52-5A0C7D1E2B11</InstallerId>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
