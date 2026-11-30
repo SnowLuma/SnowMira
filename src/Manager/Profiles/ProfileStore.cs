@@ -12,7 +12,7 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
     public string DefaultParent => Path.Combine(directory, "Environments");
     private string IndexPath => Path.Combine(directory, "profiles.json");
     private sealed record Entry(Guid Id, string Root, Guid? GroupId = null);
-    private sealed record Index(List<Entry> Profiles, List<ProfileGroup> Groups, int? UngroupedIndex = null);
+    private sealed record Index(List<Entry> Profiles, List<ProfileGroup> Groups, int? UngroupedIndex = null, string? UngroupedName = null);
 
     public ProfileCatalog Read()
     {
@@ -20,7 +20,7 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
         if (index is null) return new([], []);
         if (index.Profiles is null || index.Groups is null)
             throw new JsonException("The environment catalog requires profiles and groups.");
-        var catalog = new ProfileCatalog([], index.Groups, index.UngroupedIndex);
+        var catalog = new ProfileCatalog([], index.Groups, index.UngroupedIndex, index.UngroupedName);
         foreach (var entry in index.Profiles)
             catalog.Profiles.Add(LoadEnvironment(new(entry.Id, Path.GetFileName(entry.Root), entry.Root, entry.GroupId)));
         return catalog;
@@ -299,7 +299,10 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
         }
         if (existing.Count != 0)
             throw new UserError("目录缺少环境，请刷新后重试。");
-        Save(new(profiles, groups, next.UngroupedIndex));
+        var ungroupedName = string.IsNullOrWhiteSpace(next.UngroupedName) || next.UngroupedName.Trim() == "未分组"
+            ? null
+            : ValidateGroupName(groups, next.UngroupedName);
+        Save(new(profiles, groups, next.UngroupedIndex, ungroupedName));
     }
 
     public static void EnsureLayout(Profile profile)
@@ -322,7 +325,7 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
     private void Save(ProfileCatalog catalog) => LocalFiles.WriteText(IndexPath, JsonSerializer.Serialize(new
     {
         profiles = catalog.Profiles.Select(profile => new { profile.Id, profile.Root, profile.GroupId }),
-        catalog.Groups, catalog.UngroupedIndex
+        catalog.Groups, catalog.UngroupedIndex, catalog.UngroupedName
     }, JsonOptions));
 
     private Profile Add(ProfileCatalog catalog, Profile profile)

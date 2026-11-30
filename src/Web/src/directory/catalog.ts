@@ -23,13 +23,15 @@ export function groupMembers<T extends Member>(groups: Group[], profiles: T[]) {
 }
 export function layoutOf(state: State): Layout {
   const groups = [...state.groups];
-  groups.splice(state.ungroupedIndex ?? groups.length, 0, ungrouped);
+  groups.splice(state.ungroupedIndex ?? groups.length, 0, { id: ungrouped.id, name: state.ungroupedName || ungrouped.name });
   return { groups, profiles: state.profiles.map(({ id, groupId }) => ({ id, groupId })) };
 }
 export function storedLayout({ groups, profiles }: Layout) {
   const index = groups.findIndex(group => group.id === ungrouped.id);
+  const ug = groups.find(group => group.id === ungrouped.id);
   return { groups: groups.filter(group => group.id !== ungrouped.id), profiles,
-    ungroupedIndex: index === groups.length - 1 ? null : index };
+    ungroupedIndex: index === groups.length - 1 ? null : index,
+    ungroupedName: ug && ug.name !== ungrouped.name ? ug.name : null };
 }
 export function sameLayout(a: Layout | null, b: Layout): boolean {
   return a !== null && a.groups.length === b.groups.length && a.profiles.length === b.profiles.length

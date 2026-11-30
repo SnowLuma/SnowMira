@@ -290,6 +290,7 @@ export function App() {
         ...current,
         groups: stored.groups,
         ungroupedIndex: stored.ungroupedIndex,
+        ungroupedName: stored.ungroupedName,
         profiles: next.profiles.map(({ id, groupId }) => ({ ...byId.get(id)!, groupId }))
       };
     });

@@ -91,6 +91,7 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const mainCanvasRef = useRef<HTMLCanvasElement>(null);
   const preview64Ref = useRef<HTMLCanvasElement>(null);
   const preview32Ref = useRef<HTMLCanvasElement>(null);
@@ -98,23 +99,29 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
 
   useEffect(() => {
     setLoaded(false);
+    setLoadError(null);
     const img = new Image();
     img.onload = () => {
       imgRef.current = img;
       setLoaded(true);
     };
+    img.onerror = () => {
+      imgRef.current = null;
+      setLoadError('无法在画布中加载该图片。');
+    };
     img.src = sourceUrl;
   }, [sourceUrl]);
 
   useEffect(() => {
-    const img = imgRef.current;
     const canvas = mainCanvasRef.current;
-    if (!loaded || !img || !canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
 
     ctx.clearRect(0, 0, CANVAS_BOX, CANVAS_BOX);
     drawCheckerboard(ctx, CANVAS_BOX);
+
+    const img = imgRef.current;
+    if (!loaded || !img) return;
 
     // Ghosted full image outside crop region
     ctx.save();
@@ -235,8 +242,9 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
     <div className="form-page" id="icon-editor-page">
       <div className="icon-editor-shell">
         <header className="form-header">
-          <button type="button" className="back" data-back onClick={onCancel}>
-            ← {backLabel}
+          <button type="button" className="back-link" data-back onClick={onCancel}>
+            <i aria-hidden="true" />
+            {backLabel}
           </button>
           <div className="form-title">
             <h1>裁剪与编辑图标</h1>
@@ -249,14 +257,18 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
               </button>
             </div>
           </div>
-          <p className="muted icon-editor-hint">
-            原图尺寸 {sourceWidth} × {sourceHeight}，不符合 32/64/128/256 正方形标准，可在此裁剪并选择圆形或方形输出。
-          </p>
+          {loadError ? (
+            <p className="form-error" role="alert">{loadError}</p>
+          ) : (
+            <p className="muted icon-editor-hint">
+              原图尺寸 {sourceWidth} × {sourceHeight}，不符合 32/64/128/256 正方形标准，可在此裁剪并选择圆形或方形输出。
+            </p>
+          )}
         </header>
 
         <div className="form-scroll">
           <div className="form-fields">
-            <section className="editor-section icon-editor-workspace">
+            <div className="icon-editor-workspace">
               <div className="icon-canvas-col">
                 <canvas
                   ref={mainCanvasRef}
@@ -433,7 +445,7 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
                   </div>
                 </div>
               </div>
-            </section>
+            </div>
           </div>
         </div>
       </div>

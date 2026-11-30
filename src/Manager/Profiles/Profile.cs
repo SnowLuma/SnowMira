@@ -24,7 +24,7 @@ internal sealed record Profile(
 }
 
 internal sealed record ProfileGroup(Guid Id, string Name);
-internal sealed record ProfileCatalog(List<Profile> Profiles, List<ProfileGroup> Groups, int? UngroupedIndex = null);
+internal sealed record ProfileCatalog(List<Profile> Profiles, List<ProfileGroup> Groups, int? UngroupedIndex = null, string? UngroupedName = null);
 
 internal sealed record ProfilePosition(Guid Id, Guid? GroupId);
-internal sealed record DirectoryLayout(List<ProfileGroup> Groups, List<ProfilePosition> Profiles, int? UngroupedIndex);
+internal sealed record DirectoryLayout(List<ProfileGroup> Groups, List<ProfilePosition> Profiles, int? UngroupedIndex, string? UngroupedName = null);

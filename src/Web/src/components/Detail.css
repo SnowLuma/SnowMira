@@ -1,7 +1,7 @@
 .detail-page, .preferences-page {
-  width: min(100%, 1440px);
+  width: 100%;
   margin: 0 auto;
-  padding: 20px clamp(20px, 3.8vw, 56px) 48px;
+  padding: 20px clamp(20px, 3.8vw, 64px) 48px;
   color: #192f35;
 }
 .back-link {
@@ -106,7 +106,7 @@
   to { opacity: 1; transform: translateY(0); }
 }
 .status-live { color: #25735d; font-weight: 560; }
-.access-form { max-width: 820px; }
+.access-form { max-width: 1040px; }
 .access-fields input { margin-top: 0; }
 .access-fields .mode-options { display: flex; gap: 18px; }
 .access-fields .mode-options label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -201,7 +201,7 @@
 .data-meta strong { font-size: 13px; color: var(--text); }
 .pill-tag { flex: none; font-size: 11px; color: #18565c; font-weight: 560; }
 .tab-note, .tab-empty { padding: 20px 0; font-size: 13px; color: var(--muted); }
-.network-fields { max-width: 720px; }
+.network-fields { max-width: 960px; }
 .network-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .field-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .template-form { display: grid; gap: 6px; }

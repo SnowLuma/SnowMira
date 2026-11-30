@@ -16,7 +16,7 @@ export interface Preferences { windowLabelsEnabled: boolean; transparentBackgrou
 export type Appearance = Pick<Preferences, 'transparentBackground' | 'backgroundTransparency'>;
 export interface State {
   app: { version: string; installed: boolean };
-  profiles: Profile[]; groups: Group[]; ungroupedIndex: number | null; client: { executable: string | null; error: string | null };
+  profiles: Profile[]; groups: Group[]; ungroupedIndex: number | null; ungroupedName: string | null; client: { executable: string | null; error: string | null };
   running: Running; preferences: Preferences; autoStartEnabled: boolean; backdropAvailable: boolean; defaultParent: string;
 }
 export interface UpdateRelease { version: string; size: number }

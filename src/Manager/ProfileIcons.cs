@@ -83,9 +83,8 @@ internal sealed class ProfileIcons
 
         try
         {
-            using var input = new InMemoryRandomAccessStream();
-            await input.WriteAsync(bytes.AsBuffer());
-            input.Seek(0);
+            using var inputMs = new MemoryStream(bytes, writable: false);
+            using var input = inputMs.AsRandomAccessStream();
             var decoder = await BitmapDecoder.CreateAsync(input);
             var width = (int)decoder.PixelWidth;
             var height = (int)decoder.PixelHeight;
@@ -111,10 +110,10 @@ internal sealed class ProfileIcons
                 pixels.DetachPixelData());
             await encoder.FlushAsync();
 
-            var pngBytes = new byte[output.Size];
             output.Seek(0);
-            await output.ReadAsync(pngBytes.AsBuffer(), (uint)output.Size, InputStreamOptions.None);
-            return ($"data:image/png;base64,{Convert.ToBase64String(pngBytes)}", width, height, false);
+            using var pngMs = new MemoryStream();
+            await output.AsStreamForRead().CopyToAsync(pngMs);
+            return ($"data:image/png;base64,{Convert.ToBase64String(pngMs.ToArray())}", width, height, false);
         }
         catch (UserError)
         {

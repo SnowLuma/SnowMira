@@ -181,7 +181,7 @@ internal sealed class ManagerActions(
 
     private async Task<object> StateAsync()
     {
-        var (registered, groups, ungroupedIndex, descriptions, executable, clientError) = await Task.Run(() =>
+        var (registered, groups, ungroupedIndex, ungroupedName, descriptions, executable, clientError) = await Task.Run(() =>
         {
             var catalog = profiles.Read();
             var shortcutErrors = profiles.RestoreMissingShortcuts(catalog);
@@ -196,7 +196,7 @@ internal sealed class ManagerActions(
             string? error = null;
             try { path = Preferences.CodexExecutable is { } configured ? CodexDesktop.ValidateExecutable(configured) : autoPath; }
             catch (UserError e) { error = e.Message; }
-            return (list, catalog.Groups, catalog.UngroupedIndex,
+            return (list, catalog.Groups, catalog.UngroupedIndex, catalog.UngroupedName,
                 list.Select(profile => Describe(profile, shortcutErrors.GetValueOrDefault(profile.Id), autoPath, autoError)).ToArray(),
                 path, error ?? (Preferences.CodexExecutable is null ? autoError : null));
         });
@@ -212,6 +212,7 @@ internal sealed class ManagerActions(
             defaultParent = DefaultEnvironmentDirectory,
             groups,
             ungroupedIndex,
+            ungroupedName,
             profiles = descriptions
         };
     }

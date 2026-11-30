@@ -1,7 +1,7 @@
 .preferences-page h1 { margin: 21px 0 28px; }
-.preference-section { display: grid; grid-template-columns: minmax(120px, .43fr) minmax(0, 1fr); column-gap: 28px; align-items: baseline; border-top: 1px solid var(--line); padding: 19px 0 24px; }
+.preference-section { display: grid; grid-template-columns: minmax(140px, 24%) minmax(0, 1fr); column-gap: 28px; align-items: baseline; border-top: 1px solid var(--line); padding: 19px 0 24px; }
 .preference-section h2 { margin: 0; font-size: 16px; font-weight: 620; }
-.preference-options { width: 100%; max-width: 630px; }
+.preference-options { width: 100%; max-width: 960px; }
 .preference-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 38px; font-size: 14px; }
 .preference-row + .preference-row { margin-top: 8px; }
 .preference-row input { margin: 0; }

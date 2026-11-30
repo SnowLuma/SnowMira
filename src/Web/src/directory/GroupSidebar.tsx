@@ -95,7 +95,7 @@ export function GroupSidebar({
           role="menu"
           style={{ position: 'fixed', left: menu.x, top: menu.y, right: 'auto', zIndex: 20 }}
         >
-          {menu.group && menu.group.id !== ungrouped.id ? (
+          {menu.group ? (
             <>
               <button
                 type="button"
@@ -108,18 +108,20 @@ export function GroupSidebar({
               >
                 重命名
               </button>
-              <button
-                type="button"
-                className="is-danger"
-                role="menuitem"
-                onClick={() => {
-                  const target = menu.group!;
-                  setMenu(null);
-                  onDeleteGroup(target);
-                }}
-              >
-                删除分组
-              </button>
+              {menu.group.id !== ungrouped.id && (
+                <button
+                  type="button"
+                  className="is-danger"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = menu.group!;
+                    setMenu(null);
+                    onDeleteGroup(target);
+                  }}
+                >
+                  删除分组
+                </button>
+              )}
             </>
           ) : (
             <>
