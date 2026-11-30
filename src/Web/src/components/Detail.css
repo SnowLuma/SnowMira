@@ -62,10 +62,14 @@
 .inline-action:hover { text-decoration: underline; text-underline-offset: 3px; }
 .profile-fields { margin: 0; }
 .profile-fields > div { display: grid; align-items: baseline; grid-template-columns: 80px 1fr; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.profile-fields > div.shortcut-row { align-items: center; }
 .profile-fields > div:first-child { padding-top: 0; }
 .profile-fields dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-.shortcut-controls { display: flex; align-items: center; gap: 14px; }
+.shortcut-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 26px; }
 .shortcut-controls .switch { margin: 0; }
+.shortcut-actions { display: inline-flex; align-items: center; gap: 4px; }
+.shortcut-actions .button.small { color: #18565c; font-weight: 500; }
+.shortcut-actions .button.small:hover:not(:disabled) { background: var(--hover); color: #155f64; }
 .mono { font-family: var(--mono); }
 .files-panel h2 { margin: 0 0 10px; font-size: 15px; font-weight: 620; }
 .resource-list { display: grid; }

@@ -423,6 +423,12 @@ export function App() {
                   finally { await refresh(); }
                 })
               }
+              changeAutoApplySystemProxy={(enabled) =>
+                run('auto-apply-system-proxy', async () => {
+                  const value = await send<boolean>('set-auto-apply-system-proxy', { enabled });
+                  setState((prev) => prev && { ...prev, preferences: { ...prev.preferences, autoApplySystemProxy: value } });
+                })
+              }
               changeLabels={(enabled) =>
                 run('labels', async () => {
                   const value = await send<boolean>('set-window-labels', { enabled });

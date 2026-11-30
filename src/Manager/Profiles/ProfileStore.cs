@@ -67,7 +67,8 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
     }
 
     public Profile Create(string name, string root, string mode, string? model, string? endpoint,
-        Guid? groupId, string? apiKey = null, bool createShortcut = true, bool labels = true, string? executable = null)
+        Guid? groupId, string? apiKey = null, bool createShortcut = true, bool labels = true, string? executable = null,
+        bool applySystemProxy = true)
     {
         name = ValidateName(name);
         var config = ProfileConfig.SetConnection("", mode, model, endpoint);
@@ -94,6 +95,8 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
             File.WriteAllText(profile.ConfigPath, config);
             if (!string.IsNullOrWhiteSpace(apiKey))
                 ProfileConfig.SaveApiKey(profile, apiKey);
+            if (applySystemProxy && DotEnv.TryGetSystemProxy() is { } proxyAddress)
+                File.WriteAllText(profile.DotEnvPath, DotEnv.SetProxy("", proxyAddress));
             return Add(catalog, profile);
         }
         catch
@@ -103,6 +106,7 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
             else
             {
                 File.Delete(profile.ConfigPath);
+                File.Delete(profile.DotEnvPath);
                 File.Delete(Path.Combine(root, "snowmira.json"));
                 foreach (var path in new[] { profile.Home, profile.UserData, profile.Workspace })
                     if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);

@@ -11,7 +11,8 @@ internal sealed record Preferences(
     string? EnvironmentDirectory = null,
     bool AutoStartPrompted = false,
     string? CustomBackground = null,
-    bool AutoManageShortcuts = true);
+    bool AutoManageShortcuts = true,
+    bool AutoApplySystemProxy = true);
 
 internal sealed class ManagerActions(
     string dataDirectory,
@@ -68,6 +69,10 @@ internal sealed class ManagerActions(
             case "set-window-labels":
                 var enabled = Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取环境标识开关状态。");
                 return await SetWindowLabelsAsync(enabled);
+            case "set-auto-apply-system-proxy":
+                var autoProxy = Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取自动应用系统代理开关状态。");
+                SavePreferences(Preferences with { AutoApplySystemProxy = autoProxy });
+                return autoProxy;
             case "set-auto-manage-shortcuts":
                 var autoShortcuts = Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取快捷方式开关状态。");
                 profiles.SetAllShortcutsEnabled(autoShortcuts);
@@ -97,7 +102,7 @@ internal sealed class ManagerActions(
                 var create = Read<CreateRequest>(request);
                 var created = profiles.Create(create.Name ?? "", create.Root ?? "", create.Mode ?? "",
                     create.Model, create.Endpoint, create.GroupId, create.ApiKey, Preferences.AutoManageShortcuts,
-                    Preferences.WindowLabelsEnabled, Preferences.CodexExecutable);
+                    Preferences.WindowLabelsEnabled, Preferences.CodexExecutable, Preferences.AutoApplySystemProxy);
                 return new { created.Id, shortcutEnabled = created.ShortcutEnabled };
         }
 

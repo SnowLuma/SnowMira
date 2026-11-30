@@ -204,7 +204,7 @@ export function Detail({ state, profile: p, busy, action, toggleShortcut, open, 
               </dd>
             </div>
           )}
-          <div>
+          <div className="shortcut-row">
             <dt>桌面快捷方式</dt>
             <dd className="shortcut-controls">
               <input
@@ -218,14 +218,14 @@ export function Detail({ state, profile: p, busy, action, toggleShortcut, open, 
                 onChange={(e) => toggleShortcut(e.currentTarget.checked)}
               />
               {p.shortcutEnabled && (
-                <>
-                  <button type="button" className="inline-action" disabled={!!busy} onClick={() => action('repair-shortcut')}>
+                <span className="shortcut-actions">
+                  <button type="button" className="button small" disabled={!!busy} onClick={() => action('repair-shortcut')}>
                     修复
                   </button>
-                  <button type="button" className="inline-action" disabled={!!busy} onClick={() => action('locate-shortcut')}>
+                  <button type="button" className="button small" disabled={!!busy} onClick={() => action('locate-shortcut')}>
                     定位
                   </button>
-                </>
+                </span>
               )}
             </dd>
           </div>

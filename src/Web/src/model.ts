@@ -8,7 +8,7 @@ export interface Profile extends Group {
   error: string | null;
 }
 export interface Running { pids: Record<string, number>; error: string | null; version: number }
-export interface Preferences { windowLabelsEnabled: boolean; transparentBackground: boolean; backgroundTransparency: number; codexExecutable: string | null; environmentDirectory: string | null; autoStartPrompted: boolean; customBackground: string | null; autoManageShortcuts: boolean }
+export interface Preferences { windowLabelsEnabled: boolean; transparentBackground: boolean; backgroundTransparency: number; codexExecutable: string | null; environmentDirectory: string | null; autoStartPrompted: boolean; customBackground: string | null; autoManageShortcuts: boolean; autoApplySystemProxy: boolean }
 export type Appearance = Pick<Preferences, 'transparentBackground' | 'backgroundTransparency'>;
 export interface State {
   app: { version: string; installed: boolean };

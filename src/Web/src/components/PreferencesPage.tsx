@@ -22,6 +22,7 @@ interface Props {
   changeClient(action: 'pick-codex-path' | 'reset-codex-path'): void;
   changeAutoStart(enabled: boolean): void;
   changeAutoManageShortcuts(enabled: boolean): void;
+  changeAutoApplySystemProxy(enabled: boolean): void;
   changeLabels(enabled: boolean): void;
   changeAppearance(value: Appearance): Promise<void>;
   changeBackground(action: 'pick-background' | 'reset-background'): void;
@@ -42,6 +43,7 @@ export function PreferencesPage({
   changeClient,
   changeAutoStart,
   changeAutoManageShortcuts,
+  changeAutoApplySystemProxy,
   changeLabels,
   changeAppearance,
   changeBackground
@@ -116,6 +118,18 @@ export function PreferencesPage({
               disabled={!!busy}
               checked={preferences.autoManageShortcuts}
               onChange={(e) => changeAutoManageShortcuts(e.currentTarget.checked)}
+            />
+          </label>
+          <label className="preference-row">
+            <span>新建环境自动应用系统代理</span>
+            <input
+              id="auto-apply-system-proxy"
+              className="switch"
+              type="checkbox"
+              role="switch"
+              disabled={!!busy}
+              checked={preferences.autoApplySystemProxy}
+              onChange={(e) => changeAutoApplySystemProxy(e.currentTarget.checked)}
             />
           </label>
           <label className="preference-row">

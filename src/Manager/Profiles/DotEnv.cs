@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Text;
 using Bodu.Text.DotEnv;
 using Bodu.Text.DotEnv.Reader;
@@ -32,14 +33,64 @@ internal static class DotEnv
 
     private static bool IsProxyKey(string key) => ProxyKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
 
+    private static bool IsValidProxyUri(Uri uri) =>
+        uri.IsAbsoluteUri && uri.Host.Length > 0
+        && uri.Scheme is ("http" or "https" or "socks4" or "socks4a" or "socks5" or "socks5h");
+
+    private static string? FormatProxyUri(Uri uri)
+    {
+        if (uri.Scheme.Equals("socks", StringComparison.OrdinalIgnoreCase))
+            uri = new UriBuilder(uri) { Scheme = "socks5" }.Uri;
+        return IsValidProxyUri(uri)
+            ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.UserInfo, UriFormat.UriEscaped)
+            : null;
+    }
+
+    private static string? NormalizeProxyAddress(string raw)
+    {
+        var candidate = raw.Contains("://", StringComparison.Ordinal) ? raw : $"http://{raw}";
+        return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) ? FormatProxyUri(uri) : null;
+    }
+
+    /// <summary>Detects the current Windows system proxy or proxy environment variable, if configured.</summary>
+    public static string? TryGetSystemProxy()
+    {
+        var target = new Uri("https://api.openai.com");
+        try
+        {
+            var proxy = HttpClient.DefaultProxy;
+            if (proxy is not null && !proxy.IsBypassed(target))
+            {
+                var uri = proxy.GetProxy(target);
+                if (uri is not null && !Uri.Equals(uri, target) && FormatProxyUri(uri) is { } address)
+                    return address;
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or NotSupportedException or UriFormatException)
+        {
+            // Best-effort system proxy detection; never block environment creation.
+        }
+
+        foreach (var scope in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
+        {
+            foreach (var key in ProxyKeys)
+            {
+                var raw = Environment.GetEnvironmentVariable(key, scope)?.Trim();
+                if (string.IsNullOrEmpty(raw)) continue;
+                if (NormalizeProxyAddress(raw) is { } address) return address;
+            }
+        }
+
+        return null;
+    }
+
     public static string ReadProxy(string text) =>
         Read(Encoding.UTF8.GetBytes(text), IsProxyKey).FirstOrDefault(entry => entry.Value.Length > 0).Value ?? "";
 
     public static string SetProxy(string text, string address)
     {
         address = address.Trim();
-        if (address.Length > 0 && (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Host.Length == 0
-            || uri.Scheme is not ("http" or "https" or "socks4" or "socks4a" or "socks5" or "socks5h")))
+        if (address.Length > 0 && (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || !IsValidProxyUri(uri)))
             throw new UserError("请输入完整的 HTTP、HTTPS 或 SOCKS 代理地址，例如 http://127.0.0.1:7890。");
 
         Read(Encoding.UTF8.GetBytes(text), static _ => false);
