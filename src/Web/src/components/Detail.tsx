@@ -1,22 +1,26 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { send } from '../bridge';
 import { groupColor } from '../directory/catalog';
-import { accessModes, ungrouped, type Profile, type State } from '../model';
+import { ungrouped, type Profile, type State } from '../model';
 import { DropdownMenu } from './DropdownMenu';
+import { AccessTab } from './detail/AccessTab';
+import { BillingTab } from './detail/BillingTab';
+import { MiscTab, NetworkTab } from './detail/NetworkMiscTabs';
+import { OverviewTab } from './detail/OverviewTab';
+import { SessionsTab } from './detail/SessionsTab';
+import { StorageTab } from './detail/StorageTab';
+import {
+  detailTabs,
+  type BillingData,
+  type DetailTab,
+  type ProfileAction,
+  type SessionDetailData,
+  type SessionItem,
+  type SessionsData,
+  type StorageData
+} from './detail/types';
 
-export type ProfileAction =
-  | 'start'
-  | 'close'
-  | 'connection'
-  | 'toml'
-  | 'env'
-  | 'proxy'
-  | 'set-key'
-  | 'set-icon'
-  | 'reset-icon'
-  | 'repair-shortcut'
-  | 'locate-shortcut'
-  | 'rename'
-  | 'unlink';
+export type { ProfileAction };
 
 interface Props {
   state: State;
@@ -24,36 +28,98 @@ interface Props {
   busy: string | null;
   action(action: ProfileAction): void;
   toggleShortcut(enabled: boolean): void;
+  toggleOAuthIntercept(enabled: boolean): void;
+  saveBrowserCommand(template: string | null): Promise<unknown>;
+  saveEnvironment(fields: Record<string, unknown>): Promise<unknown>;
   open(folder: string): void;
   move(group: string): void;
   back(): void;
 }
 
-export function Detail({ state, profile: p, busy, action, toggleShortcut, open, move, back }: Props) {
+export function Detail({
+  state,
+  profile: p,
+  busy,
+  action,
+  toggleShortcut,
+  toggleOAuthIntercept,
+  saveBrowserCommand,
+  saveEnvironment,
+  open,
+  move,
+  back
+}: Props) {
   const pid = state.running.pids[p.id];
-  const [tab, setTab] = useState<'overview' | 'files'>('overview');
+  const [tab, setTab] = useState<DetailTab>('overview');
+  const [storage, setStorage] = useState<StorageData | null>(null);
+  const [sessions, setSessions] = useState<SessionsData | null>(null);
+  const [sessionDetail, setSessionDetail] = useState<SessionDetailData | null>(null);
+  const [billing, setBilling] = useState<BillingData | null>(null);
+  const [loadingTab, setLoadingTab] = useState<DetailTab | null>(null);
+  const [loadingSession, setLoadingSession] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
+
   const groupDisabled = !state.groups.length || !!busy;
-  function switchTab(e: KeyboardEvent<HTMLDivElement>) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-    e.preventDefault();
-    const next =
-      e.key === 'Home' ? 'overview' : e.key === 'End' ? 'files' : tab === 'files' ? 'overview' : 'files';
-    setTab(next);
-    e.currentTarget.querySelector<HTMLButtonElement>('#tab-' + next)?.focus();
-  }
   const group = state.groups.find((g) => g.id === p.groupId) ?? ungrouped;
   const missingKey = p.keyState === 'missing';
   const canLaunch = !!pid || (!!p.client.executable && p.exists && !missingKey && !p.error);
-  const folders = [
-    ['home', '配置与会话'],
-    ['desktop', '客户端数据'],
-    ['workspace', '工作目录']
-  ] as const;
-  const files = [
-    { id: 'config', action: 'toml', name: 'config.toml' },
-    { id: 'edit-env', action: 'env', name: '.env' },
-    { id: 'edit-proxy', action: 'proxy', name: '代理设置' }
-  ] as const;
+
+  async function loadTabData(target: DetailTab, force = false) {
+    if (!p.exists) return;
+    const loaders = {
+      storage: [!storage, 'read-storage', setStorage],
+      sessions: [!sessions, 'read-sessions', setSessions],
+      billing: [!billing, 'read-billing', setBilling]
+    } as const;
+    if (target === 'overview') {
+      await Promise.all(
+        Object.values(loaders)
+          .filter(([missing]) => missing)
+          .map(([, actionName, setter]) =>
+            send(actionName, { id: p.id }).then((data) => (setter as (v: never) => void)(data as never)).catch(() => {})
+          )
+      );
+      return;
+    }
+    const entry = target in loaders ? loaders[target as keyof typeof loaders] : null;
+    if (!entry || (!entry[0] && !force)) return;
+    setLoadingTab(target);
+    setTabError(null);
+    try { (entry[2] as (v: never) => void)(await send(entry[1], { id: p.id })); }
+    catch (e) { setTabError((e as Error).message); }
+    finally { setLoadingTab(null); }
+  }
+
+  async function openSession(item: SessionItem) {
+    setLoadingSession(true);
+    setTabError(null);
+    try {
+      setSessionDetail(await send<SessionDetailData>('read-session-detail', { id: p.id, sessionId: item.id, archived: item.archived }));
+    } catch (e) {
+      setTabError((e as Error).message);
+    } finally {
+      setLoadingSession(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadTabData(tab);
+  }, [tab, p.id]);
+
+  function switchTab(e: KeyboardEvent<HTMLDivElement>) {
+    const keys = detailTabs.map((t) => t.key);
+    const current = keys.indexOf(tab);
+    let nextIndex = -1;
+    if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = keys.length - 1;
+    else if (e.key === 'ArrowRight') nextIndex = (current + 1) % keys.length;
+    else if (e.key === 'ArrowLeft') nextIndex = (current - 1 + keys.length) % keys.length;
+    if (nextIndex < 0) return;
+    e.preventDefault();
+    const next = keys[nextIndex];
+    setTab(next);
+    e.currentTarget.querySelector<HTMLButtonElement>('#tab-' + next)?.focus();
+  }
 
   return (
     <article id="detail" className="detail-page">
@@ -129,9 +195,6 @@ export function Detail({ state, profile: p, busy, action, toggleShortcut, open, 
                       切换到 Codex
                     </button>
                   )}
-                  <button id="rename" onClick={() => run('rename')}>
-                    重命名
-                  </button>
                   <button id="set-icon" onClick={() => run('set-icon')}>
                     设置图标
                   </button>
@@ -150,7 +213,7 @@ export function Detail({ state, profile: p, busy, action, toggleShortcut, open, 
         </div>
       </header>
       <div className="detail-tabs" role="tablist" aria-label="环境详情" onKeyDown={switchTab}>
-        {(['overview', 'files'] as const).map((key) => (
+        {detailTabs.map(({ key, label }) => (
           <button
             key={key}
             id={'tab-' + key}
@@ -160,120 +223,68 @@ export function Detail({ state, profile: p, busy, action, toggleShortcut, open, 
             tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
           >
-            {key === 'overview' ? '概览' : '文件与目录'}
+            {label}
           </button>
         ))}
       </div>
-      <section
-        className="overview-panel"
-        role="tabpanel"
-        id="panel-overview"
-        aria-labelledby="tab-overview"
+
+      <OverviewTab
+        profile={p}
+        pid={pid}
+        storage={storage}
+        sessions={sessions}
+        billing={billing}
         hidden={tab !== 'overview'}
-      >
-        <div className="model-summary">
-          <span>模型</span>
-          <strong id="model">{p.model || '未指定'}</strong>
-          <button
-            className="inline-action"
-            id="connection"
-            disabled={!p.exists || !p.mode}
-            onClick={() => action('connection')}
-          >
-            编辑接入配置
-          </button>
-        </div>
-        <dl className="profile-fields">
-          <div>
-            <dt>接入方式</dt>
-            <dd>{p.mode ? accessModes[p.mode] : '无法读取'}</dd>
-          </div>
-          {p.endpoint && p.mode !== 'oauth' && (
-            <div>
-              <dt>API 地址</dt>
-              <dd className="mono">{p.endpoint}</dd>
-            </div>
-          )}
-          {p.keyState && (
-            <div>
-              <dt>API 密钥</dt>
-              <dd>
-                <button className="inline-action" id="key" onClick={() => action('set-key')}>
-                  {p.keyState === 'saved' ? '更换密钥' : '设置密钥'}
-                </button>
-              </dd>
-            </div>
-          )}
-          <div className="shortcut-row">
-            <dt>桌面快捷方式</dt>
-            <dd className="shortcut-controls">
-              <input
-                id="profile-shortcut"
-                className="switch"
-                type="checkbox"
-                role="switch"
-                aria-label="桌面快捷方式"
-                disabled={!!busy}
-                checked={p.shortcutEnabled}
-                onChange={(e) => toggleShortcut(e.currentTarget.checked)}
-              />
-              {p.shortcutEnabled && (
-                <span className="shortcut-actions">
-                  <button type="button" className="button small" disabled={!!busy} onClick={() => action('repair-shortcut')}>
-                    修复
-                  </button>
-                  <button type="button" className="button small" disabled={!!busy} onClick={() => action('locate-shortcut')}>
-                    定位
-                  </button>
-                </span>
-              )}
-            </dd>
-          </div>
-        </dl>
-      </section>
-      <section
-        className="files-panel"
-        role="tabpanel"
-        id="panel-files"
-        aria-labelledby="tab-files"
-        hidden={tab !== 'files'}
-      >
-        <section>
-          <h2>配置</h2>
-          <div className="resource-list">
-            {files.map((file) => (
-              <button
-                key={file.id}
-                id={file.id}
-                disabled={!p.exists}
-                title={'编辑 ' + file.name}
-                onClick={() => action(file.action)}
-              >
-                {file.name}
-              </button>
-            ))}
-          </div>
-        </section>
-        <section>
-          <h2>目录</h2>
-          <div className="resource-list">
-            {folders.map(([id, label]) => (
-              <button data-folder={id} key={id} disabled={!p.exists} title={p.paths[id]} onClick={() => open(id)}>
-                {label}
-              </button>
-            ))}
-            <button
-              className="root-link"
-              data-folder="root"
-              title={p.root}
-              disabled={!p.exists}
-              onClick={() => open('root')}
-            >
-              打开根目录
-            </button>
-          </div>
-        </section>
-      </section>
+        onSelectTab={setTab}
+      />
+      <AccessTab
+        profile={p}
+        groups={state.groups}
+        busy={busy}
+        hidden={tab !== 'access'}
+        saveEnvironment={saveEnvironment}
+      />
+      <StorageTab
+        profile={p}
+        storage={storage}
+        loading={loadingTab === 'storage'}
+        error={tab === 'storage' ? tabError : null}
+        hidden={tab !== 'storage'}
+        onRefresh={() => void loadTabData('storage', true)}
+        action={action}
+        open={open}
+      />
+      <SessionsTab
+        profile={p}
+        sessions={sessions}
+        sessionDetail={sessionDetail}
+        loading={loadingTab === 'sessions'}
+        loadingDetail={loadingSession}
+        error={tab === 'sessions' ? tabError : null}
+        hidden={tab !== 'sessions'}
+        onRefresh={() => void loadTabData('sessions', true)}
+        onOpenSession={(item) => void openSession(item)}
+        onCloseDetail={() => setSessionDetail(null)}
+        open={open}
+      />
+      <BillingTab
+        profile={p}
+        billing={billing}
+        loading={loadingTab === 'billing'}
+        error={tab === 'billing' ? tabError : null}
+        hidden={tab !== 'billing'}
+        onRefresh={() => void loadTabData('billing', true)}
+      />
+      <NetworkTab profile={p} busy={busy} hidden={tab !== 'network'} action={action} />
+      <MiscTab
+        profile={p}
+        busy={busy}
+        hidden={tab !== 'misc'}
+        action={action}
+        toggleShortcut={toggleShortcut}
+        toggleOAuthIntercept={toggleOAuthIntercept}
+        saveBrowserCommand={saveBrowserCommand}
+      />
     </article>
   );
 }

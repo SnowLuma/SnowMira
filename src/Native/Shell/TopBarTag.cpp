@@ -104,7 +104,55 @@ std::string BuildScript(const std::wstring& profileName, bool enabled) {
     return std::string(R"JS((() => {
   try {
     const nodeRequire = process.getBuiltinModule('module').createRequire(process.execPath);
-    const { app, BrowserWindow } = nodeRequire('electron');
+    const { app, BrowserWindow, shell, clipboard, dialog } = nodeRequire('electron');
+    const fs = process.getBuiltinModule('fs');
+    const path = process.getBuiltinModule('path');
+    const { spawn } = process.getBuiltinModule('child_process');
+    if (!globalThis.__snowmiraOAuthHooked && shell?.openExternal) {
+      globalThis.__snowmiraOAuthHooked = true;
+      const origOpenExternal = shell.openExternal.bind(shell);
+      const isOAuthUrl = (u) =>
+        typeof u === 'string' && (u.startsWith('https://chatgpt.com/codex/desktop-auth') || u.startsWith('https://auth.openai.com/'));
+      const readOAuthConfig = () => {
+        try {
+          const raw = fs.readFileSync(path.join(process.env.CODEX_HOME, '..', 'snowmira.json'), 'utf8').replace(/^\uFEFF/, '');
+          const cfg = JSON.parse(raw);
+          return {
+            enabled: cfg.oauthInterceptEnabled !== false,
+            template: typeof cfg.browserCommandTemplate === 'string' ? cfg.browserCommandTemplate.trim() : ''
+          };
+        } catch {
+          return { enabled: true, template: '' };
+        }
+      };
+      shell.openExternal = async (url, options) => {
+        if (isOAuthUrl(url)) {
+          const cfg = readOAuthConfig();
+          if (cfg.enabled) {
+            if (cfg.template) {
+              const cmd = cfg.template.includes('{url}')
+                ? cfg.template.replaceAll('{url}', url)
+                : `${cfg.template} "${url}"`;
+              spawn(cmd, { shell: true, detached: true, stdio: 'ignore' }).unref();
+              return;
+            }
+            clipboard.writeText(url);
+            const res = await dialog.showMessageBox({
+              type: 'info',
+              title: 'OAuth 拦截',
+              message: '已复制登录链接到剪贴板',
+              detail: url,
+              buttons: ['确定', '在默认浏览器打开'],
+              defaultId: 0,
+              cancelId: 0
+            });
+            if (res.response === 1) return origOpenExternal(url, options);
+            return;
+          }
+        }
+        return origOpenExternal(url, options);
+      };
+    }
     const label = )JS") + nameJson + R"JS(;
     globalThis.__snowmiraLabel = label;
     const applyToWindow = (win) => {

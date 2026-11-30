@@ -46,30 +46,13 @@ internal static class DotEnv
             : null;
     }
 
-    private static string? NormalizeProxyAddress(string raw)
-    {
-        var candidate = raw.Contains("://", StringComparison.Ordinal) ? raw : $"http://{raw}";
-        return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) ? FormatProxyUri(uri) : null;
-    }
-
     /// <summary>Detects the current Windows system proxy or proxy environment variable, if configured.</summary>
     public static string? TryGetSystemProxy()
     {
         var target = new Uri("https://api.openai.com");
-        try
-        {
-            var proxy = HttpClient.DefaultProxy;
-            if (proxy is not null && !proxy.IsBypassed(target))
-            {
-                var uri = proxy.GetProxy(target);
-                if (uri is not null && !Uri.Equals(uri, target) && FormatProxyUri(uri) is { } address)
-                    return address;
-            }
-        }
-        catch (Exception error) when (error is InvalidOperationException or NotSupportedException or UriFormatException)
-        {
-            // Best-effort system proxy detection; never block environment creation.
-        }
+        var proxyUri = HttpClient.DefaultProxy.GetProxy(target);
+        if (proxyUri is not null && !Uri.Equals(proxyUri, target) && FormatProxyUri(proxyUri) is { } address)
+            return address;
 
         foreach (var scope in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
         {
@@ -77,7 +60,9 @@ internal static class DotEnv
             {
                 var raw = Environment.GetEnvironmentVariable(key, scope)?.Trim();
                 if (string.IsNullOrEmpty(raw)) continue;
-                if (NormalizeProxyAddress(raw) is { } address) return address;
+                var candidate = raw.Contains("://", StringComparison.Ordinal) ? raw : $"http://{raw}";
+                if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && FormatProxyUri(uri) is { } envAddress)
+                    return envAddress;
             }
         }
 

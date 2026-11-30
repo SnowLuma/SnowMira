@@ -141,6 +141,32 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
         LocalFiles.WriteText(profile.ConfigPath, updated);
     }
 
+    public void UpdateEnvironment(Guid id, string name, Guid? groupId, string mode, string? model, string? endpoint, string? apiKey)
+    {
+        var profile = Find(id);
+        profile.RequireRoot();
+        var catalog = Read();
+        if (groupId is not null && !catalog.Groups.Exists(g => g.Id == groupId))
+            throw new UserError("找不到这个分组，请刷新列表。");
+
+        var original = LocalFiles.ReadText(profile.ConfigPath);
+        var updated = ProfileConfig.SetConnection(original, mode, model, endpoint);
+        LocalFiles.WriteText(profile.ConfigPath, updated);
+        if (string.Equals(mode, "api-key", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(apiKey))
+            ProfileConfig.SaveApiKey(profile, apiKey);
+
+        if (profile.GroupId != groupId)
+        {
+            var index = catalog.Profiles.FindIndex(p => p.Id == id);
+            if (index >= 0)
+            {
+                catalog.Profiles[index] = catalog.Profiles[index] with { GroupId = groupId };
+                Save(catalog);
+            }
+        }
+        Rename(id, name);
+    }
+
     public void Rename(Guid id, string name)
     {
         var previous = Find(id);

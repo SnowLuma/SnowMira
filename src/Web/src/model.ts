@@ -4,6 +4,9 @@ export interface Profile extends Group {
   paths: { home: string; desktop: string; workspace: string }; exists: boolean;
   client: { executable: string | null; error: string | null };
   model: string | null; mode: keyof typeof accessModes | null; endpoint: string | null;
+  proxy: string | null;
+  oauthInterceptEnabled: boolean;
+  browserCommandTemplate: string | null;
   keyState: 'missing' | 'saved' | null;
   error: string | null;
 }

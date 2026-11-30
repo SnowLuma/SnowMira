@@ -121,7 +121,7 @@ export function PreferencesPage({
             />
           </label>
           <label className="preference-row">
-            <span>新建环境自动应用系统代理</span>
+            <span>新建环境应用系统代理</span>
             <input
               id="auto-apply-system-proxy"
               className="switch"

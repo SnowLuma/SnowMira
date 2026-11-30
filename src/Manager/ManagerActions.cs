@@ -125,6 +125,7 @@ internal sealed class ManagerActions(
             "set-icon" => SetCustomIcon(profile),
             "reset-icon" => ResetIcon(profile),
             "edit-connection" => EditConnection(profile, Read<EditConnectionRequest>(request)),
+            "edit-environment" => EditEnvironment(profile, Read<EditEnvironmentRequest>(request)),
             "read-toml" => ReadFile(profile.ConfigPath),
             "read-env" => ReadFile(profile.DotEnvPath),
             "read-proxy" => ReadProxy(profile.DotEnvPath),
@@ -133,6 +134,16 @@ internal sealed class ManagerActions(
             "save-toml" => SaveToml(profile, Read<SaveFileRequest>(request)),
             "set-key" => SetKey(profile, Read<SetKeyRequest>(request)),
             "set-shortcut" => profiles.SetShortcutEnabled(id, Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取快捷方式开关状态。")),
+            "set-oauth-intercept" => SetOAuthIntercept(profile, Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取 OAuth 拦截开关状态。")),
+            "set-browser-command" => SetBrowserCommand(profile, Read<SaveFileRequest>(request).Value),
+            "read-storage" => await Task.Run(() => ProfileInspector.ReadStorage(profile)),
+            "read-sessions" => await Task.Run(() => ProfileInspector.ReadSessions(profile)),
+            "read-session-detail" => await Task.Run(() =>
+            {
+                var req = Read<SessionDetailRequest>(request);
+                return ProfileInspector.ReadSessionDetail(profile, req.SessionId ?? "", req.Archived);
+            }),
+            "read-billing" => await Task.Run(() => ProfileInspector.ReadBilling(profile)),
             "repair-shortcut" => RepairShortcut(id),
             "locate-shortcut" => LocateShortcut(profile),
             "start" => await runtime.StartAsync(profile),
@@ -285,6 +296,14 @@ internal sealed class ManagerActions(
         return "已保存接入方式和模型。";
     }
 
+    private string EditEnvironment(Profile profile, EditEnvironmentRequest request)
+    {
+        profiles.UpdateEnvironment(profile.Id, request.Name ?? "", request.GroupId, request.Mode ?? "",
+            request.Model, request.Endpoint, request.ApiKey);
+        _ = runtime.RefreshAsync(profiles.Read().Profiles.ToArray());
+        return "已保存环境设置。";
+    }
+
     private static object ReadFile(string path) => new { value = LocalFiles.ReadText(path) };
 
     private static object ReadProxy(string dotEnvPath) => new { value = DotEnv.ReadProxy(LocalFiles.ReadText(dotEnvPath)) };
@@ -314,6 +333,21 @@ internal sealed class ManagerActions(
         var content = request.Value ?? throw new UserError("无法读取 .env 内容。");
         LocalFiles.WriteText(profile.DotEnvPath, content);
         return ".env 已保存，下次启动此环境时生效。";
+    }
+
+    private static bool SetOAuthIntercept(Profile profile, bool enabled)
+    {
+        EnvironmentSettings.Update(profile, settings => settings with { OAuthInterceptEnabled = enabled });
+        return enabled;
+    }
+
+    private static string? SetBrowserCommand(Profile profile, string? template)
+    {
+        var normalized = string.IsNullOrWhiteSpace(template) ? null : template.Trim();
+        if (normalized is { Length: > 2048 })
+            throw new UserError("浏览器启动命令行模板过长。");
+        EnvironmentSettings.Update(profile, settings => settings with { BrowserCommandTemplate = normalized });
+        return normalized;
     }
 
     private string RepairShortcut(Guid id)
@@ -386,9 +420,25 @@ internal sealed class ManagerActions(
             config?.Model,
             config?.Mode,
             endpoint = config?.DisplayUrl,
+            proxy = exists && error is null ? TryReadProxySafe(profile.DotEnvPath) : null,
+            oauthInterceptEnabled = profile.Settings?.OAuthInterceptEnabled ?? true,
+            browserCommandTemplate = profile.Settings?.BrowserCommandTemplate,
             keyState,
             error
         };
+    }
+
+    private static string? TryReadProxySafe(string dotEnvPath)
+    {
+        try
+        {
+            var value = DotEnv.ReadProxy(LocalFiles.ReadText(dotEnvPath));
+            return string.IsNullOrWhiteSpace(value) ? null : value;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or UserError)
+        {
+            return null;
+        }
     }
 
     private string? ChooseFolder(string title, bool import, string? initial = null)
@@ -482,6 +532,8 @@ internal sealed class ManagerActions(
     private sealed record RenameRequest(Guid Id, string? Name);
     private sealed record OpenRequest(Guid Id, string? Folder);
     private sealed record EditConnectionRequest(Guid Id, string? Mode, string? Model, string? Endpoint);
+    private sealed record EditEnvironmentRequest(Guid Id, string? Name, Guid? GroupId, string? Mode, string? Model, string? Endpoint, string? ApiKey);
+    private sealed record SessionDetailRequest(Guid Id, string? SessionId, bool Archived);
     private sealed record SaveFileRequest(Guid Id, string? Value);
     private sealed record SetKeyRequest(Guid Id, string? Key);
 }

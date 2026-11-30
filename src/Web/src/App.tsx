@@ -142,7 +142,7 @@ export function App() {
     };
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('pointerdown', onDown, { capture: true });
-    return () => {
+  return () => {
       document.documentElement.style.cursor = '';
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerdown', onDown, { capture: true });
@@ -152,7 +152,7 @@ export function App() {
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 4800);
-    return () => clearTimeout(timer);
+  return () => clearTimeout(timer);
   }, [toast]);
 
   function goBack() {
@@ -175,7 +175,7 @@ export function App() {
       if (!editor) void run('refresh', () => refresh());
     }
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  return () => window.removeEventListener('keydown', onKeyDown);
   });
 
   useLayoutEffect(() => {
@@ -297,6 +297,9 @@ export function App() {
     }
   }
 
+  const patchProfile = (id: string, patch: Partial<State['profiles'][number]>) =>
+    setState((prev) => prev && { ...prev, profiles: prev.profiles.map((item) => (item.id === id ? { ...item, ...patch } : item)) });
+
   return (
     <>
       {state?.preferences.customBackground && (
@@ -362,13 +365,29 @@ export function App() {
               toggleShortcut={(enabled) =>
                 void run('shortcut', async () => {
                   const value = await send<boolean>('set-shortcut', { id: profile.id, enabled });
-                  setState((prev) =>
-                    prev && {
-                      ...prev,
-                      profiles: prev.profiles.map((item) => (item.id === profile.id ? { ...item, shortcutEnabled: value, shortcutError: null } : item))
-                    }
-                  );
+                  patchProfile(profile.id, { shortcutEnabled: value, shortcutError: null });
                   setToast({ message: value ? '已开启桌面快捷方式。' : '已关闭桌面快捷方式。' });
+                })
+              }
+              toggleOAuthIntercept={(enabled) =>
+                void run('oauth-intercept', async () => {
+                  const value = await send<boolean>('set-oauth-intercept', { id: profile.id, enabled });
+                  patchProfile(profile.id, { oauthInterceptEnabled: value });
+                  setToast({ message: value ? '已开启 OAuth 拦截。' : '已关闭 OAuth 拦截。' });
+                })
+              }
+              saveBrowserCommand={(template) =>
+                run('browser-command', async () => {
+                  const value = await send<string | null>('set-browser-command', { id: profile.id, value: template });
+                  patchProfile(profile.id, { browserCommandTemplate: value });
+                  setToast({ message: value ? '已保存浏览器模板。' : '已清空浏览器模板。' });
+                })
+              }
+              saveEnvironment={(fields) =>
+                run('edit-environment', async () => {
+                  const message = await send<string>('edit-environment', { ...fields, id: profile.id });
+                  await refresh();
+                  setToast({ message });
                 })
               }
               move={(group) =>

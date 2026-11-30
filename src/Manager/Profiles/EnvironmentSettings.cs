@@ -4,7 +4,8 @@ namespace SnowMira;
 
 internal sealed record EnvironmentSettings(
     Guid Id, string Name, bool ShortcutEnabled = true, bool WindowLabelsEnabled = true,
-    string? CodexExecutable = null, string? Icon = null)
+    string? CodexExecutable = null, string? Icon = null,
+    bool OAuthInterceptEnabled = true, string? BrowserCommandTemplate = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 

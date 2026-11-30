@@ -164,18 +164,19 @@
   margin-left: auto;
 }
 .bulk > b {
-  font-weight: 620;
+  font-weight: 560;
   font-size: 12px;
-  color: var(--accent);
+  color: var(--muted);
   white-space: nowrap;
+  margin-right: 2px;
 }
 [aria-pressed='true'].filter-live {
   background: #edfdfcc4;
   color: #165759;
 }
 .tools button[data-move] {
-  background: #deefedac;
-  border: 1px solid #386c723f;
+  color: #18565c;
+  font-weight: 600;
 }
 [data-scroll] {
   overflow: auto;
@@ -569,11 +570,6 @@
 .entry:focus-within .grip,
 .entry.checked .grip {
   opacity: 0.8;
-}
-.bulk:has([data-move]) {
-  background: #e3f7f3b8;
-  border-left: 2px solid #38766e;
-  padding-left: 7px;
 }
 .peek-drop {
   position: fixed;

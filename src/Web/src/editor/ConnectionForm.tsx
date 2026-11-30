@@ -22,16 +22,15 @@ function suggestedDirectory(parent: string, name: string) {
 
 export function ConnectionForm({ profile, groups, defaultParent, close, saved }: Props) {
   const [mode, setMode] = useState(profile ? profile.mode : 'api-key');
-  const [name, setName] = useState('');
-  const [groupId, setGroupId] = useState('');
-  const [keyVisible, setKeyVisible] = useState(false);
+  const [name, setName] = useState(profile?.name ?? '');
+  const [groupId, setGroupId] = useState(profile?.groupId ?? '');
   const [manualDirectory, setManualDirectory] = useState<string | null>(null);
   const directory = manualDirectory ?? suggestedDirectory(defaultParent, name);
-  return <FormPage id="create" title={profile ? '编辑接入与模型' : '新建环境'} backLabel={profile?.name ?? '项目管理'}
+  return <FormPage id="create" title={profile ? '编辑环境' : '新建环境'} backLabel={profile?.name ?? '项目管理'}
     confirm={profile ? '保存' : '创建'} submitId="connection-submit" close={close} submit={async form => {
       const fields = Object.fromEntries(form);
       if (profile) {
-        const message = await send<string>('edit-connection', { ...fields, id: profile.id });
+        const message = await send<string>('edit-environment', { ...fields, id: profile.id, groupId: fields.groupId || null });
         await saved(message, undefined, true);
       } else {
         const result = await send<{ id: string; shortcutEnabled: boolean }>('create', { ...fields, groupId: fields.groupId || null });
@@ -39,7 +38,7 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
       }
     }}>
     {({ perform }) => <>
-      {!profile && <section className="editor-section"><h2>环境</h2><div className="environment-location">
+      <section className="editor-section"><h2>环境</h2><div className="environment-location">
         <div className="environment-identity">
           <label id="environment-name">环境名称<LineInput name="name" value={name} onChange={e => setName(e.currentTarget.value)}
             data-focus="" autoComplete="off" maxLength={60} placeholder="例如：个人工作" required/></label>
@@ -56,7 +55,7 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
               ]}
             /></div>}
         </div>
-        <div className="environment-directory">
+        {!profile && <div className="environment-directory">
           <label htmlFor="environment-root">环境目录</label>
           <DirectoryInput id="environment-root" name="root" value={directory}
             placeholder={suggestedDirectory(defaultParent, '环境名称')} onChange={setManualDirectory}
@@ -65,8 +64,8 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
               if (path) setManualDirectory(path);
             })}/>
           {manualDirectory !== null && <button type="button" className="text-button" onClick={() => setManualDirectory(null)}>跟随名称</button>}
-        </div>
-      </div></section>}
+        </div>}
+      </div></section>
       <section className="editor-section">{!profile && <h2>接入与模型</h2>}<div className="connection-fields">
         <div className="connection-row">
           <span id="mode-label">接入方式</span>
@@ -79,33 +78,21 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
         </div>
         <label className="connection-row" id="custom-endpoint" hidden={mode !== 'api-key'}>API 地址<LineInput name="endpoint" defaultValue={profile?.endpoint ?? ''}
           disabled={mode !== 'api-key'} placeholder="https://api.openai.com/v1" maxLength={2048} autoComplete="off"/></label>
-        {!profile && (
-          <label className="connection-row" id="create-api-key" hidden={mode !== 'api-key'}>
-            API 密钥
-            <div className="key-input">
-              <LineInput
-                name="apiKey"
-                type={keyVisible ? 'text' : 'password'}
-                disabled={mode !== 'api-key'}
-                required={mode === 'api-key'}
-                placeholder="sk-..."
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="none"
-                maxLength={8192}
-              />
-              <button
-                type="button"
-                className="text-button"
-                aria-label={keyVisible ? '隐藏密钥' : '显示密钥'}
-                onClick={() => setKeyVisible((v) => !v)}
-              >
-                {keyVisible ? '隐藏' : '显示'}
-              </button>
-            </div>
-          </label>
-        )}
-        <label className="connection-row" hidden={mode !== 'api-key'}>模型 ID<LineInput name="model" data-focus={profile ? '' : undefined} defaultValue={profile?.model ?? ''}
+        <label className="connection-row" id="create-api-key" hidden={mode !== 'api-key'}>
+          API 密钥
+          <LineInput
+            name="apiKey"
+            type="text"
+            disabled={mode !== 'api-key'}
+            required={mode === 'api-key' && !profile}
+            placeholder={profile?.keyState === 'saved' ? '留空保持不变' : 'sk-...'}
+            autoComplete="off"
+            spellCheck={false}
+            autoCapitalize="none"
+            maxLength={8192}
+          />
+        </label>
+        <label className="connection-row" hidden={mode !== 'api-key'}>模型 ID<LineInput name="model" defaultValue={profile?.model ?? ''}
           disabled={mode !== 'api-key'} placeholder="可选" autoComplete="off" maxLength={160}/></label>
       </div></section>
     </>}
