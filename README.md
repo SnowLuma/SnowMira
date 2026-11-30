@@ -3,6 +3,7 @@
 # SnowMira
 
 **让多个 ChatGPT 工作环境在单机上运行**
+<img width="1182" height="795" alt="1000019301" src="https://github.com/user-attachments/assets/5a80b7e2-7e4a-49c5-aeb7-2a4a97a8ee41" />
 
 </div>
 
