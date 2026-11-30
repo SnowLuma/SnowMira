@@ -1,13 +1,14 @@
 import { useEffect, useReducer } from 'react';
 import { send } from '../../bridge';
-import type { BillingData, DetailTab, SessionDetailData, SessionItem, SessionsData, StorageData } from './types';
+import type { BillingData, DetailTab, SessionDetailData, SessionItem, SessionsData, StorageData, ToolsData } from './types';
 
-type ResourceKey = 'storage' | 'sessions' | 'billing';
+type ResourceKey = 'storage' | 'sessions' | 'billing' | 'tools';
 
 interface ProfileCache {
   storage?: StorageData;
   sessions?: SessionsData;
   billing?: BillingData;
+  tools?: ToolsData;
   fetchedAt: Partial<Record<ResourceKey, number>>;
 }
 
@@ -19,6 +20,7 @@ interface State {
   storage: StorageData | null;
   sessions: SessionsData | null;
   billing: BillingData | null;
+  tools: ToolsData | null;
   sessionDetail: SessionDetailData | null;
   loadingTab: ResourceKey | null;
   loadingSession: boolean;
@@ -41,6 +43,7 @@ function reducer(state: State, action: Action): State {
         storage: action.cached?.storage ?? null,
         sessions: action.cached?.sessions ?? null,
         billing: action.cached?.billing ?? null,
+        tools: action.cached?.tools ?? null,
         sessionDetail: null,
         loadingTab: null,
         loadingSession: false,
@@ -69,7 +72,8 @@ function reducer(state: State, action: Action): State {
 const actionNames: Record<ResourceKey, string> = {
   storage: 'read-storage',
   sessions: 'read-sessions',
-  billing: 'read-billing'
+  billing: 'read-billing',
+  tools: 'read-tools'
 };
 
 function getCache(profileId: string): ProfileCache {
@@ -88,6 +92,7 @@ export function useDetailData(profileId: string, exists: boolean, tab: DetailTab
       storage: cached?.storage ?? null,
       sessions: cached?.sessions ?? null,
       billing: cached?.billing ?? null,
+      tools: cached?.tools ?? null,
       sessionDetail: null,
       loadingTab: null,
       loadingSession: false,
@@ -124,7 +129,7 @@ export function useDetailData(profileId: string, exists: boolean, tab: DetailTab
         fetchResource('sessions', false, true),
         fetchResource('billing', false, true)
       ]);
-    } else if (tab === 'storage' || tab === 'sessions' || tab === 'billing') {
+    } else if (tab === 'storage' || tab === 'sessions' || tab === 'billing' || tab === 'tools') {
       void fetchResource(tab);
     }
   }, [profileId, exists, tab]);

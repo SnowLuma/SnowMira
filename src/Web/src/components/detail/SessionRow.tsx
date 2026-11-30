@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { formatBytes, formatTime, formatUsd, type SessionItem } from './types';
 
 interface Props {
@@ -5,15 +6,17 @@ interface Props {
   costUsd?: number;
   disabled?: boolean;
   onClick(): void;
+  onContextMenu?(e: MouseEvent<HTMLButtonElement>): void;
 }
 
-export function SessionRow({ item, costUsd, disabled, onClick }: Props) {
+export function SessionRow({ item, costUsd, disabled, onClick, onContextMenu }: Props) {
   return (
     <button
       type="button"
       className="data-row data-row-btn"
       disabled={disabled}
       onClick={onClick}
+      onContextMenu={onContextMenu}
     >
       <div className="data-main">
         <div className="data-title">

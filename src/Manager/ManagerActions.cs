@@ -149,6 +149,9 @@ internal sealed class ManagerActions(
                 return ProfileInspector.ReadSessionDetail(profile, req.SessionId ?? "", req.Archived);
             }),
             "read-billing" => await Task.Run(() => ProfileInspector.ReadBilling(profile)),
+            "read-tools" => await Task.Run(() => ProfileTransfer.ReadTools(profile)),
+            "transfer-sessions" => await Task.Run(() => TransferSessions(profile, Read<TransferSessionsRequest>(request))),
+            "transfer-tool" => await Task.Run(() => TransferTool(profile, Read<TransferToolRequest>(request))),
             "export-auth-json" => ExportAuthJson(profile, Read<FormatRequest>(request).Format ?? ""),
             "import-auth-json" => ImportAuthJson(profile, Read<SaveFileRequest>(request).Value ?? ""),
             "set-installation-id" => SetInstallationId(profile, Read<SaveFileRequest>(request).Value),
@@ -350,6 +353,20 @@ internal sealed class ManagerActions(
             throw new UserError("浏览器启动命令行模板过长。");
         EnvironmentSettings.Update(profile, settings => settings with { BrowserCommandTemplate = normalized });
         return normalized;
+    }
+
+    private string TransferSessions(Profile source, TransferSessionsRequest req)
+    {
+        var target = profiles.Find(req.TargetId);
+        int count = ProfileTransfer.TransferSessions(source, target, req.SessionIds ?? [], req.Move);
+        return $"已{(req.Move ? "转移" : "复制")} {count} 个会话到「{target.Name}」。";
+    }
+
+    private string TransferTool(Profile source, TransferToolRequest req)
+    {
+        var target = profiles.Find(req.TargetId);
+        ProfileTransfer.TransferTool(source, target, req.Kind ?? "", req.ItemId ?? "", req.Move);
+        return $"已{(req.Move ? "转移" : "复制")}「{req.ItemId}」到「{target.Name}」。";
     }
 
     private static string ExportAuthJson(Profile profile, string format)
@@ -730,6 +747,8 @@ internal sealed class ManagerActions(
     private sealed record OpenRequest(Guid Id, string? Folder);
     private sealed record EditEnvironmentRequest(Guid Id, string? Name, Guid? GroupId, string? Mode, string? Model, string? Endpoint, string? ApiKey);
     private sealed record SessionDetailRequest(Guid Id, string? SessionId, bool Archived);
+    private sealed record TransferSessionsRequest(Guid Id, Guid TargetId, string[]? SessionIds, bool Move);
+    private sealed record TransferToolRequest(Guid Id, Guid TargetId, string? Kind, string? ItemId, bool Move);
     private sealed record SaveFileRequest(Guid Id, string? Value);
     private sealed record FormatRequest(Guid Id, string? Format);
     private sealed record SetKeyRequest(Guid Id, string? Key);

@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
+import { send } from '../bridge';
 import { groupColor } from '../directory/catalog';
 import { ungrouped, type Profile, type State } from '../model';
 import { DropdownMenu } from './DropdownMenu';
@@ -10,7 +11,9 @@ import { OverviewTab } from './detail/OverviewTab';
 import { SessionDetailPage } from './detail/SessionDetailPage';
 import { SessionsTab } from './detail/SessionsTab';
 import { StorageTab } from './detail/StorageTab';
-import { detailTabs, type DetailTab, type ProfileAction } from './detail/types';
+import { ToolsTab } from './detail/ToolsTab';
+import { TransferTargetPage } from './detail/TransferTargetPage';
+import { detailTabs, type DetailTab, type ProfileAction, type ToolItem } from './detail/types';
 import { useDetailData } from './detail/useDetailData';
 
 export type { ProfileAction };
@@ -70,8 +73,73 @@ export function Detail({
     e.currentTarget.querySelector<HTMLButtonElement>('#tab-' + next)?.focus();
   }
 
+  const targets = state.profiles.filter((item) => item.id !== p.id && item.exists);
+  const [pendingTransfer, setPendingTransfer] = useState<
+    | { kind: 'sessions'; move: boolean; label: string; ids: string[] }
+    | { kind: 'tool'; move: boolean; item: ToolItem }
+    | null
+  >(null);
+
+  async function executeTransfer(targetId: string) {
+    if (!pendingTransfer) return;
+    try {
+      if (pendingTransfer.kind === 'sessions') {
+        const msg = await send<string>('transfer-sessions', {
+          id: p.id,
+          targetId,
+          sessionIds: pendingTransfer.ids,
+          move: pendingTransfer.move
+        });
+        if (pendingTransfer.move) {
+          detail.closeSession();
+          detail.refresh('sessions');
+        }
+        setPendingTransfer(null);
+        notify(msg);
+      } else {
+        const msg = await send<string>('transfer-tool', {
+          id: p.id,
+          targetId,
+          kind: pendingTransfer.item.kind,
+          itemId: pendingTransfer.item.id,
+          move: pendingTransfer.move
+        });
+        if (pendingTransfer.move) detail.refresh('tools');
+        setPendingTransfer(null);
+        notify(msg);
+      }
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  }
+
+  if (pendingTransfer) {
+    const title =
+      pendingTransfer.kind === 'sessions'
+        ? (pendingTransfer.move ? '转移会话到' : '复制会话到')
+        : (pendingTransfer.move ? '转移工具到' : '复制工具到');
+    const label = pendingTransfer.kind === 'sessions' ? pendingTransfer.label : pendingTransfer.item.name;
+    return (
+      <TransferTargetPage
+        title={title}
+        label={label}
+        backLabel={p.name}
+        move={pendingTransfer.move}
+        targets={targets}
+        onBack={() => setPendingTransfer(null)}
+        onConfirm={executeTransfer}
+      />
+    );
+  }
+
   if (detail.sessionDetail) {
-    return <SessionDetailPage detail={detail.sessionDetail} onBack={detail.closeSession} />;
+    return (
+      <SessionDetailPage
+        detail={detail.sessionDetail}
+        onBack={detail.closeSession}
+        onRequestTransfer={(move, label, ids) => setPendingTransfer({ kind: 'sessions', move, label, ids })}
+      />
+    );
   }
 
   return (
@@ -217,6 +285,7 @@ export function Detail({
         hidden={tab !== 'sessions'}
         onRefresh={() => detail.refresh('sessions')}
         onOpenSession={detail.openSession}
+        onRequestTransfer={(move, label, ids) => setPendingTransfer({ kind: 'sessions', move, label, ids })}
         open={open}
       />
       <BillingTab
@@ -226,6 +295,15 @@ export function Detail({
         error={tab === 'billing' ? detail.error : null}
         hidden={tab !== 'billing'}
         onRefresh={() => detail.refresh('billing')}
+      />
+      <ToolsTab
+        profile={p}
+        tools={detail.tools}
+        loading={detail.loadingTab === 'tools'}
+        error={tab === 'tools' ? detail.error : null}
+        hidden={tab !== 'tools'}
+        onRefresh={() => detail.refresh('tools')}
+        onRequestTransfer={(move, item) => setPendingTransfer({ kind: 'tool', move, item })}
       />
       <NetworkTab profile={p} busy={busy} hidden={tab !== 'network'} action={action} />
       <MiscTab

@@ -14,7 +14,7 @@ export type ProfileAction =
   | 'rename'
   | 'unlink';
 
-export type DetailTab = 'overview' | 'access' | 'storage' | 'sessions' | 'billing' | 'network' | 'misc';
+export type DetailTab = 'overview' | 'access' | 'storage' | 'sessions' | 'billing' | 'tools' | 'network' | 'misc';
 
 export const detailTabs: readonly { key: DetailTab; label: string }[] = [
   { key: 'overview', label: '概览' },
@@ -22,9 +22,21 @@ export const detailTabs: readonly { key: DetailTab; label: string }[] = [
   { key: 'storage', label: '储存' },
   { key: 'sessions', label: '会话' },
   { key: 'billing', label: '计费' },
+  { key: 'tools', label: '工具' },
   { key: 'network', label: '网络' },
   { key: 'misc', label: '杂项' }
 ];
+
+export interface ToolItem {
+  id: string;
+  kind: 'skill' | 'rule' | 'agents' | 'mcp';
+  name: string;
+  detail: string;
+}
+
+export interface ToolsData {
+  items: ToolItem[];
+}
 
 export interface StorageData {
   totalBytes: number;

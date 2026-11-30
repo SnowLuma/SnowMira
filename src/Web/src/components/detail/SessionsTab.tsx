@@ -3,6 +3,7 @@ import type { Profile } from '../../model';
 import { LineInput } from '../LineInput';
 import { SessionRow } from './SessionRow';
 import { TabHeader } from './TabHeader';
+import { TransferMenu, type TransferMenuState } from './TransferMenu';
 import type { SessionItem, SessionsData } from './types';
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
   hidden: boolean;
   onRefresh(): void;
   onOpenSession(item: SessionItem): void;
+  onRequestTransfer(move: boolean, label: string, sessionIds: string[]): void;
   open(folder: string): void;
 }
 
@@ -28,11 +30,13 @@ export function SessionsTab({
   hidden,
   onRefresh,
   onOpenSession,
+  onRequestTransfer,
   open
 }: Props) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(expandedByProfile.get(p.id)));
+  const [menu, setMenu] = useState<TransferMenuState<string[]> | null>(null);
 
   const filtered = useMemo(() => {
     if (!sessions) return [];
@@ -132,6 +136,15 @@ export function SessionsTab({
                   aria-expanded={!isCollapsed}
                   title={group.cwd || undefined}
                   onClick={() => toggleGroup(group.key)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      label: `${group.label} (${group.items.length})`,
+                      payload: group.items.map((item) => item.id)
+                    });
+                  }}
                 >
                   <i className={'group-chevron' + (isCollapsed ? ' is-collapsed' : '')} aria-hidden="true" />
                   <strong>{group.label}</strong>
@@ -146,6 +159,10 @@ export function SessionsTab({
                         item={item}
                         disabled={loadingDetail}
                         onClick={() => onOpenSession(item)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setMenu({ x: e.clientX, y: e.clientY, label: item.title, payload: [item.id] });
+                        }}
                       />
                     ))}
                   </div>
@@ -155,6 +172,11 @@ export function SessionsTab({
           })}
         </div>
       )}
+      <TransferMenu
+        menu={menu}
+        onClose={() => setMenu(null)}
+        onChoose={(move, ids) => onRequestTransfer(move, menu?.label ?? '', ids)}
+      />
     </section>
   );
 }

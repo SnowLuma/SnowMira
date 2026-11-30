@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { MarkdownBody } from './MarkdownBody';
+import { TransferMenu, type TransferMenuState } from './TransferMenu';
 import { formatTime, formatUsd, type SessionDetailData } from './types';
 
 type Message = SessionDetailData['messages'][number];
@@ -34,15 +36,30 @@ function summarizeTools(items: Message[]) {
 interface Props {
   detail: SessionDetailData;
   onBack(): void;
+  onRequestTransfer(move: boolean, label: string, sessionIds: string[]): void;
 }
 
-export function SessionDetailPage({ detail, onBack }: Props) {
+export function SessionDetailPage({ detail, onBack, onRequestTransfer }: Props) {
+  const [menu, setMenu] = useState<TransferMenuState<string[]> | null>(null);
+
   return (
     <article className="detail-page session-page">
-      <button type="button" className="back-link" data-back onClick={onBack}>
-        <i aria-hidden="true" />
-        返回会话列表
-      </button>
+      <div className="session-top-bar">
+        <button type="button" className="back-link" data-back onClick={onBack}>
+          <i aria-hidden="true" />
+          返回会话列表
+        </button>
+        <button
+          type="button"
+          className="button small"
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom + 4, label: detail.title, payload: [detail.id] });
+          }}
+        >
+          复制 / 转移
+        </button>
+      </div>
       <header className="session-detail-head">
         <div className="session-detail-title">
           <h1>{detail.title}</h1>
@@ -84,6 +101,11 @@ export function SessionDetailPage({ detail, onBack }: Props) {
           )}
         </div>
       )}
+      <TransferMenu
+        menu={menu}
+        onClose={() => setMenu(null)}
+        onChoose={(move, ids) => onRequestTransfer(move, detail.title, ids)}
+      />
     </article>
   );
 }
