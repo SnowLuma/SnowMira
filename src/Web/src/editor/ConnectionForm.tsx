@@ -111,14 +111,10 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
         sourceHeight={iconEditor.height}
         backLabel="新建环境"
         onCancel={() => setIconEditor(null)}
-        onConfirm={(pngUrl) => {
-          const img = new Image();
-          img.onload = () => {
-            setIconData(pngUrl);
-            setIconMeta({ width: img.naturalWidth, height: img.naturalHeight });
-            setIconEditor(null);
-          };
-          img.src = pngUrl;
+        onConfirm={(pngUrl, size) => {
+          setIconData(pngUrl);
+          setIconMeta({ width: size, height: size });
+          setIconEditor(null);
         }}
       />
     );

@@ -9,7 +9,7 @@ interface Props {
   sourceHeight: number;
   backLabel: string;
   onCancel: () => void;
-  onConfirm: (pngDataUrl: string) => void;
+  onConfirm: (pngDataUrl: string, size: OutputSize) => void;
 }
 
 interface TransformState {
@@ -48,19 +48,40 @@ function traceClipPath(ctx: CanvasRenderingContext2D, size: number, shape: CropS
 
 function drawTransformedImage(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  src: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  displayW: number,
   targetSize: number,
   state: TransformState
 ) {
   const ratio = targetSize / CANVAS_BOX;
+  const imgScale = displayW / srcW;
   ctx.save();
   ctx.translate(targetSize / 2 + state.offsetX * ratio, targetSize / 2 + state.offsetY * ratio);
   ctx.rotate((state.rotation * Math.PI) / 180);
-  ctx.scale((state.flipX ? -1 : 1) * state.zoom * ratio, (state.flipY ? -1 : 1) * state.zoom * ratio);
+  ctx.scale((state.flipX ? -1 : 1) * state.zoom * ratio * imgScale, (state.flipY ? -1 : 1) * state.zoom * ratio * imgScale);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  ctx.drawImage(src, -srcW / 2, -srcH / 2);
   ctx.restore();
+}
+
+function buildPreviewCanvas(img: HTMLImageElement): HTMLCanvasElement {
+  const maxSide = 640;
+  const w = img.naturalWidth || 256;
+  const h = img.naturalHeight || 256;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  }
+  return canvas;
 }
 
 function drawCheckerboard(ctx: CanvasRenderingContext2D, size: number) {
@@ -90,12 +111,15 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
   });
 
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const previewSrcRef = useRef<HTMLCanvasElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const mainCanvasRef = useRef<HTMLCanvasElement>(null);
   const preview64Ref = useRef<HTMLCanvasElement>(null);
   const preview32Ref = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ pid: number; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const rafRef = useRef<number>(0);
+  const pendingOffsetRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     setLoaded(false);
@@ -103,13 +127,18 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
     const img = new Image();
     img.onload = () => {
       imgRef.current = img;
+      previewSrcRef.current = buildPreviewCanvas(img);
       setLoaded(true);
     };
     img.onerror = () => {
       imgRef.current = null;
+      previewSrcRef.current = null;
       setLoadError('无法在画布中加载该图片。');
     };
     img.src = sourceUrl;
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
   }, [sourceUrl]);
 
   useEffect(() => {
@@ -121,12 +150,14 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
     drawCheckerboard(ctx, CANVAS_BOX);
 
     const img = imgRef.current;
-    if (!loaded || !img) return;
+    const src = previewSrcRef.current;
+    if (!loaded || !img || !src) return;
+    const displayW = img.naturalWidth || src.width;
 
     // Ghosted full image outside crop region
     ctx.save();
     ctx.globalAlpha = 0.24;
-    drawTransformedImage(ctx, img, CANVAS_BOX, state);
+    drawTransformedImage(ctx, src, src.width, src.height, displayW, CANVAS_BOX, state);
     ctx.restore();
 
     // Clipped active crop region
@@ -139,7 +170,7 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
     } else {
       drawCheckerboard(ctx, CANVAS_BOX);
     }
-    drawTransformedImage(ctx, img, CANVAS_BOX, state);
+    drawTransformedImage(ctx, src, src.width, src.height, displayW, CANVAS_BOX, state);
     ctx.restore();
 
     // Crisp crop outline
@@ -165,7 +196,7 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
         pCtx.fillStyle = state.bgColor;
         pCtx.fillRect(0, 0, size, size);
       }
-      drawTransformedImage(pCtx, img, size, state);
+      drawTransformedImage(pCtx, src, src.width, src.height, displayW, size, state);
       pCtx.restore();
     }
   }, [loaded, state]);
@@ -185,11 +216,17 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
   function onPointerMove(e: ReactPointerEvent<HTMLCanvasElement>) {
     const d = dragRef.current;
     if (!d || d.pid !== e.pointerId) return;
-    setState((prev) => ({
-      ...prev,
-      offsetX: d.origX + (e.clientX - d.startX),
-      offsetY: d.origY + (e.clientY - d.startY)
-    }));
+    pendingOffsetRef.current = {
+      x: d.origX + (e.clientX - d.startX),
+      y: d.origY + (e.clientY - d.startY)
+    };
+    if (!rafRef.current) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = 0;
+        const next = pendingOffsetRef.current;
+        if (next) setState((prev) => ({ ...prev, offsetX: next.x, offsetY: next.y }));
+      });
+    }
   }
 
   function onPointerUp(e: ReactPointerEvent<HTMLCanvasElement>) {
@@ -232,8 +269,8 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
       ctx.fillStyle = state.bgColor;
       ctx.fillRect(0, 0, state.outputSize, state.outputSize);
     }
-    drawTransformedImage(ctx, img, state.outputSize, state);
-    onConfirm(out.toDataURL('image/png'));
+    drawTransformedImage(ctx, img, img.naturalWidth, img.naturalHeight, img.naturalWidth, state.outputSize, state);
+    onConfirm(out.toDataURL('image/png'), state.outputSize);
   }
 
   const zoomPct = Math.round((state.zoom / baseZoom) * 100);
@@ -329,7 +366,10 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
                       min={0}
                       max={35}
                       value={state.radiusPct}
-                      onChange={(e) => setState((s) => ({ ...s, radiusPct: Number(e.currentTarget.value) }))}
+                      onChange={(e) => {
+                        const radiusPct = Number(e.currentTarget.value);
+                        setState((s) => ({ ...s, radiusPct }));
+                      }}
                     />
                   </label>
                 )}
@@ -358,9 +398,10 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
                     min={15}
                     max={600}
                     value={zoomPct}
-                    onChange={(e) =>
-                      setState((s) => ({ ...s, zoom: (baseZoom * Number(e.currentTarget.value)) / 100 }))
-                    }
+                    onChange={(e) => {
+                      const pct = Number(e.currentTarget.value);
+                      setState((s) => ({ ...s, zoom: (baseZoom * pct) / 100 }));
+                    }}
                   />
                 </label>
 
@@ -372,7 +413,10 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
                       min={-180}
                       max={180}
                       value={state.rotation}
-                      onChange={(e) => setState((s) => ({ ...s, rotation: Number(e.currentTarget.value) }))}
+                      onChange={(e) => {
+                        const rotation = Number(e.currentTarget.value);
+                        setState((s) => ({ ...s, rotation }));
+                      }}
                     />
                     <button
                       type="button"
@@ -439,7 +483,10 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
                         type="color"
                         aria-label="背景颜色"
                         value={state.bgColor}
-                        onChange={(e) => setState((s) => ({ ...s, bgColor: e.currentTarget.value }))}
+                        onChange={(e) => {
+                          const bgColor = e.currentTarget.value;
+                          setState((s) => ({ ...s, bgColor }));
+                        }}
                       />
                     )}
                   </div>

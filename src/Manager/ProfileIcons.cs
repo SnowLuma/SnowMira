@@ -2,11 +2,10 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
-using System.Runtime.InteropServices.WindowsRuntime;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Windows.Graphics.Imaging;
-using Windows.Storage.Streams;
 
 namespace SnowMira;
 
@@ -48,8 +47,8 @@ internal sealed class ProfileIcons
             {
                 using var stream = new MemoryStream(raw, writable: false);
                 using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: true);
-                if (image.RawFormat.Guid != ImageFormat.Png.Guid || image.Width > 4096 || image.Height > 4096)
-                    throw new UserError("请选择尺寸不超过 4096 × 4096 的 PNG 图标。");
+                if (image.Width > 4096 || image.Height > 4096)
+                    throw new UserError("请选择尺寸不超过 4096 × 4096 的图标。");
                 iconData = Encode(size => RenderImage(image, size));
             }
         }
@@ -69,51 +68,34 @@ internal sealed class ProfileIcons
         EnvironmentSettings.Update(profile, settings => settings with { Icon = null });
     }
 
-    public static async Task<(string DataUrl, int Width, int Height, bool IsIco)> DecodeForEditorAsync(byte[] bytes, string? extension = null)
+    public static async Task<(byte[] Bytes, string ContentType, int Width, int Height, bool IsIco)> PreparePreviewAsync(byte[] bytes, string? extension = null)
     {
-        if (bytes.Length is < 1 or > 16 * 1024 * 1024)
-            throw new UserError("请选择不超过 16 MB 的图片文件。");
+        if (bytes.Length is < 1 or > 32 * 1024 * 1024)
+            throw new UserError("请选择不超过 32 MB 的图片文件。");
 
         var ext = extension?.ToLowerInvariant();
         if (ext == ".svg" || LooksLikeSvg(bytes))
-            return ($"data:image/svg+xml;base64,{Convert.ToBase64String(bytes)}", 0, 0, false);
+            return (bytes, "image/svg+xml", 0, 0, false);
 
         if (ext == ".ico" || (bytes.Length >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0))
-            return ($"data:image/x-icon;base64,{Convert.ToBase64String(bytes)}", 0, 0, true);
+            return (bytes, "image/x-icon", 0, 0, true);
 
         try
         {
-            using var inputMs = new MemoryStream(bytes, writable: false);
-            using var input = inputMs.AsRandomAccessStream();
-            var decoder = await BitmapDecoder.CreateAsync(input);
-            var width = (int)decoder.PixelWidth;
-            var height = (int)decoder.PixelHeight;
-            if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
-                throw new UserError("图片尺寸过大或无效（最大支持 8192 × 8192）。");
+            using var ms = new MemoryStream(bytes, writable: false);
+            using var img = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
+            int width = img.Width, height = img.Height;
+            if (width <= 0 || height <= 0)
+                throw new UserError("图片尺寸无效。");
 
-            var pixels = await decoder.GetPixelDataAsync(
-                BitmapPixelFormat.Bgra8,
-                BitmapAlphaMode.Premultiplied,
-                new BitmapTransform(),
-                ExifOrientationMode.RespectExifOrientation,
-                ColorManagementMode.DoNotColorManage);
+            var nativeMime = NativeBrowserMime(img.RawFormat);
+            if (nativeMime is not null)
+                return (bytes, nativeMime, width, height, false);
 
-            using var output = new InMemoryRandomAccessStream();
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
-            encoder.SetPixelData(
-                BitmapPixelFormat.Bgra8,
-                BitmapAlphaMode.Premultiplied,
-                decoder.PixelWidth,
-                decoder.PixelHeight,
-                96,
-                96,
-                pixels.DetachPixelData());
-            await encoder.FlushAsync();
-
-            output.Seek(0);
-            using var pngMs = new MemoryStream();
-            await output.AsStreamForRead().CopyToAsync(pngMs);
-            return ($"data:image/png;base64,{Convert.ToBase64String(pngMs.ToArray())}", width, height, false);
+            using var bmp = new Bitmap(img);
+            using var png = new MemoryStream();
+            bmp.Save(png, ImageFormat.Png);
+            return (png.ToArray(), "image/png", width, height, false);
         }
         catch (UserError)
         {
@@ -123,17 +105,52 @@ internal sealed class ProfileIcons
         {
             try
             {
-                using var ms = new MemoryStream(bytes, writable: false);
-                using var img = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: true);
+                using var inputMs = new MemoryStream(bytes, writable: false);
+                using var input = inputMs.AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(input);
+                int width = (int)decoder.PixelWidth, height = (int)decoder.PixelHeight;
+                if (width <= 0 || height <= 0)
+                    throw new UserError("图片尺寸无效。");
+
+                if (ext == ".webp")
+                    return (bytes, "image/webp", width, height, false);
+
+                var pixels = await decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Straight,
+                    new BitmapTransform(),
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.DoNotColorManage);
+                var raw = pixels.DetachPixelData();
+
+                using var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+                var rect = new Rectangle(0, 0, width, height);
+                var data = bmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try { Marshal.Copy(raw, 0, data.Scan0, raw.Length); }
+                finally { bmp.UnlockBits(data); }
+
                 using var png = new MemoryStream();
-                img.Save(png, ImageFormat.Png);
-                return ($"data:image/png;base64,{Convert.ToBase64String(png.ToArray())}", img.Width, img.Height, false);
+                bmp.Save(png, ImageFormat.Png);
+                return (png.ToArray(), "image/png", width, height, false);
+            }
+            catch (UserError)
+            {
+                throw;
             }
             catch
             {
                 throw new UserError("无法解码所选图片，请确认文件未损坏且受 Windows 图片解码器支持。");
             }
         }
+    }
+
+    private static string? NativeBrowserMime(ImageFormat format)
+    {
+        if (format.Guid == ImageFormat.Png.Guid) return "image/png";
+        if (format.Guid == ImageFormat.Jpeg.Guid) return "image/jpeg";
+        if (format.Guid == ImageFormat.Gif.Guid) return "image/gif";
+        if (format.Guid == ImageFormat.Bmp.Guid) return "image/bmp";
+        return null;
     }
 
     private static bool LooksLikeSvg(byte[] bytes)

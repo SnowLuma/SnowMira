@@ -763,6 +763,32 @@ internal sealed class ManagerActions(
         return new { title = uri.Host };
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (byte[] Bytes, string ContentType)> _previews = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _previewOrder = new();
+
+    public bool TryGetPreview(string token, out byte[] bytes, out string contentType)
+    {
+        if (_previews.TryGetValue(token, out var entry))
+        {
+            bytes = entry.Bytes;
+            contentType = entry.ContentType;
+            return true;
+        }
+        bytes = [];
+        contentType = "";
+        return false;
+    }
+
+    private string StorePreview(byte[] bytes, string contentType)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        _previews[token] = (bytes, contentType);
+        _previewOrder.Enqueue(token);
+        while (_previewOrder.Count > 12 && _previewOrder.TryDequeue(out var old))
+            _previews.TryRemove(old, out _);
+        return $"https://snowmira.local/__preview/{token}";
+    }
+
     private async Task<object?> PickIconImageAsync()
     {
         using var picker = new OpenFileDialog
@@ -773,11 +799,11 @@ internal sealed class ManagerActions(
         };
         if (picker.ShowDialog(owner) != DialogResult.OK) return null;
         var bytes = await File.ReadAllBytesAsync(picker.FileName);
-        var (dataUrl, width, height, isIco) = await ProfileIcons.DecodeForEditorAsync(bytes, Path.GetExtension(picker.FileName));
-        return new { dataUrl, width, height, isIco };
+        var (previewBytes, contentType, width, height, isIco) = await ProfileIcons.PreparePreviewAsync(bytes, Path.GetExtension(picker.FileName));
+        return new { dataUrl = StorePreview(previewBytes, contentType), width, height, isIco };
     }
 
-    private static async Task<object> FetchSiteIconAsync(string? rawUrl)
+    private async Task<object> FetchSiteIconAsync(string? rawUrl)
     {
         if (!Uri.TryCreate(rawUrl?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new UserError("请先输入有效的 http 或 https API 地址。");
@@ -805,8 +831,8 @@ internal sealed class ManagerActions(
                 continue;
             try
             {
-                var (dataUrl, width, height, isIco) = await ProfileIcons.DecodeForEditorAsync(bytes, Path.GetExtension(candidate.AbsolutePath));
-                return new { dataUrl, width, height, isIco };
+                var (previewBytes, contentType, width, height, isIco) = await ProfileIcons.PreparePreviewAsync(bytes, Path.GetExtension(candidate.AbsolutePath));
+                return new { dataUrl = StorePreview(previewBytes, contentType), width, height, isIco };
             }
             catch (UserError) { }
         }
@@ -871,8 +897,17 @@ internal sealed class ManagerActions(
             : $"已彻底删除 {deleted.Count} 个环境及其数据。";
     }
 
-    private static (byte[] Bytes, bool IsIco) DecodeIconData(string raw)
+    private (byte[] Bytes, bool IsIco) DecodeIconData(string raw)
     {
+        const string previewPrefix = "https://snowmira.local/__preview/";
+        if (raw.StartsWith(previewPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var token = raw[previewPrefix.Length..];
+            if (TryGetPreview(token, out var bytes, out var contentType))
+                return (bytes, contentType.Contains("icon", StringComparison.OrdinalIgnoreCase));
+            throw new UserError("图标预览已过期，请重新选择图片。");
+        }
+
         var isIco = raw.StartsWith("data:image/x-icon", StringComparison.OrdinalIgnoreCase) ||
                     raw.StartsWith("data:image/vnd.microsoft.icon", StringComparison.OrdinalIgnoreCase);
         var comma = raw.IndexOf(',');

@@ -104,6 +104,20 @@ internal sealed partial class ManagerWindow : Form
         if (!args.Request.Uri.StartsWith(originPrefix, StringComparison.OrdinalIgnoreCase)) return;
 
         var relative = Uri.UnescapeDataString(args.Request.Uri[originPrefix.Length..].Split('?', '#')[0]);
+        if (relative.StartsWith("__preview/", StringComparison.OrdinalIgnoreCase))
+        {
+            var token = relative["__preview/".Length..];
+            if (_actions.TryGetPreview(token, out var bytes, out var mime))
+            {
+                args.Response = _view.CoreWebView2.Environment.CreateWebResourceResponse(
+                    new MemoryStream(bytes), 200, "OK", $"Content-Type: {mime}");
+            }
+            else
+            {
+                args.Response = _view.CoreWebView2.Environment.CreateWebResourceResponse(Stream.Null, 404, "Not Found", "");
+            }
+            return;
+        }
         string? fullPath = null;
         if (relative.StartsWith("backgrounds/", StringComparison.OrdinalIgnoreCase))
         {
