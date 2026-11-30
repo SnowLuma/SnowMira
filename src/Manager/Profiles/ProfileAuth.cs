@@ -64,8 +64,8 @@ internal static class ProfileAuth
         }
 
         // 2. Detect API Key / Relay configuration
-        var apiKey = GetStr(root, "OPENAI_API_KEY") ?? GetStr(root, "api_key") ?? GetStr(root, "apiKey") ?? GetStr(root, "key");
-        var endpoint = GetStr(root, "base_url") ?? GetStr(root, "baseUrl") ?? GetStr(root, "endpoint");
+        var apiKey = FirstString(root, "OPENAI_API_KEY", "api_key", "apiKey", "key");
+        var endpoint = FirstString(root, "base_url", "baseUrl", "endpoint");
         var modelName = GetStr(root, "model");
         if (!string.IsNullOrWhiteSpace(apiKey) || !string.IsNullOrWhiteSpace(endpoint))
         {
@@ -76,35 +76,6 @@ internal static class ProfileAuth
         }
 
         throw new UserError("无法识别的凭证 JSON，请确认包含 OAuth 令牌或 API 密钥。");
-    }
-
-    public static string BuildProtocolUri(Profile profile)
-    {
-        profile.RequireRoot();
-        var config = ProfileConfig.Read(profile);
-        var query = new List<string> { $"name={Uri.EscapeDataString(profile.Name)}" };
-
-        if (config.Mode == "oauth")
-        {
-            query.Add("mode=oauth");
-            var authPath = Path.Combine(profile.Home, "auth.json");
-            if (File.Exists(authPath))
-            {
-                var json = LocalFiles.ReadText(authPath);
-                var b64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json))
-                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                query.Add($"json={b64}");
-            }
-        }
-        else
-        {
-            query.Add("mode=api-key");
-            if (config.DisplayUrl is { } url) query.Add($"endpoint={Uri.EscapeDataString(url)}");
-            if (config.Model is { } model) query.Add($"model={Uri.EscapeDataString(model)}");
-            if (ProfileConfig.ReadApiKey(profile) is { } key) query.Add($"apiKey={Uri.EscapeDataString(key)}");
-        }
-
-        return $"snowmra://create?{string.Join("&", query)}";
     }
 
     private static string ExportOfficial(JsonObject? authNode, ProfileConfig config, string? apiKey)
@@ -166,6 +137,13 @@ internal static class ProfileAuth
             }.ToJsonString(PrettyJson);
         }
         throw new UserError("当前环境未包含可导出的 Sub2Api 凭证。");
+    }
+
+    private static string? FirstString(JsonObject? obj, params string[] keys)
+    {
+        foreach (var key in keys)
+            if (GetStr(obj, key) is { Length: > 0 } value) return value;
+        return null;
     }
 
     private static string? GetStr(JsonObject? obj, string key) =>

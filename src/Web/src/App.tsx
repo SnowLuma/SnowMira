@@ -111,7 +111,16 @@ export function App() {
         setState((previous) => previous && { ...previous, running: data.running });
       }
     });
-    void run('state', () => refresh());
+    void run('state', () =>
+      refresh().then(() => {
+        void send<UpdateRelease | null>('check-update')
+          .then((release) => {
+            setUpdate(release);
+            if (release) setToast({ message: `发现新版本 v${release.version}，可在设置中下载更新。` });
+          })
+          .catch(() => {});
+      })
+    );
     return off;
   }, []);
 

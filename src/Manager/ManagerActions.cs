@@ -130,7 +130,6 @@ internal sealed class ManagerActions(
             "open" => OpenFolder(profile, Read<OpenRequest>(request).Folder),
             "set-icon" => SetCustomIcon(profile),
             "reset-icon" => ResetIcon(profile),
-            "edit-connection" => EditConnection(profile, Read<EditConnectionRequest>(request)),
             "edit-environment" => EditEnvironment(profile, Read<EditEnvironmentRequest>(request)),
             "read-toml" => ReadFile(profile.ConfigPath),
             "read-env" => ReadFile(profile.DotEnvPath),
@@ -297,12 +296,6 @@ internal sealed class ManagerActions(
         icons.Reset(profile);
         shortcuts.UpdateIcon(profiles.Find(profile.Id));
         return "已恢复环境名首字图标。";
-    }
-
-    private static string EditConnection(Profile profile, EditConnectionRequest request)
-    {
-        ProfileStore.UpdateConnection(profile, request.Mode ?? "", request.Model, request.Endpoint);
-        return "已保存接入方式和模型。";
     }
 
     private string EditEnvironment(Profile profile, EditEnvironmentRequest request)
@@ -735,7 +728,6 @@ internal sealed class ManagerActions(
     private sealed record CreateRequest(string? Name, string? Root, string? Mode, string? Model, string? Endpoint, Guid? GroupId, string? ApiKey);
     private sealed record RenameRequest(Guid Id, string? Name);
     private sealed record OpenRequest(Guid Id, string? Folder);
-    private sealed record EditConnectionRequest(Guid Id, string? Mode, string? Model, string? Endpoint);
     private sealed record EditEnvironmentRequest(Guid Id, string? Name, Guid? GroupId, string? Mode, string? Model, string? Endpoint, string? ApiKey);
     private sealed record SessionDetailRequest(Guid Id, string? SessionId, bool Archived);
     private sealed record SaveFileRequest(Guid Id, string? Value);
