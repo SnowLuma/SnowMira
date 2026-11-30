@@ -25,7 +25,7 @@ CloseApplications=yes
 Name: "chinesesimp"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
+Name: "desktopicon"; Description: "创建桌面快捷方式"
 
 [Files]
 Source: "..\dist\publish\*"; DestDir: "{app}"; Excludes: "AppInfo.iss"; Flags: recursesubdirs ignoreversion
