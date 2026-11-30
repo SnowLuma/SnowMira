@@ -152,7 +152,6 @@ internal sealed class ManagerActions(
             "read-billing" => await Task.Run(() => ProfileInspector.ReadBilling(profile)),
             "export-auth-json" => ExportAuthJson(profile, Read<FormatRequest>(request).Format ?? ""),
             "import-auth-json" => ImportAuthJson(profile, Read<SaveFileRequest>(request).Value ?? ""),
-            "copy-protocol-uri" => CopyProtocolUri(profile),
             "set-installation-id" => SetInstallationId(profile, Read<SaveFileRequest>(request).Value),
             "repair-shortcut" => RepairShortcut(id),
             "locate-shortcut" => LocateShortcut(profile),
@@ -371,13 +370,6 @@ internal sealed class ManagerActions(
     {
         ProfileAuth.Import(profile, json);
         return "已导入凭证并更新接入配置。";
-    }
-
-    private static string CopyProtocolUri(Profile profile)
-    {
-        var uri = ProfileAuth.BuildProtocolUri(profile);
-        Clipboard.SetText(uri);
-        return "已复制 snowmra:// 一键配置链接到剪贴板。";
     }
 
     private static string SetInstallationId(Profile profile, string? value)

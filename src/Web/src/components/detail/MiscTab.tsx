@@ -163,9 +163,6 @@ export function MiscTab({
               <button type="button" className="button small" disabled={!p.exists || !!busy} onClick={() => void runExport('export-auth-json', { format: 'sub2api' })}>
                 提取 Sub2Api JSON
               </button>
-              <button type="button" className="button small" disabled={!p.exists || !!busy} onClick={() => void runExport('copy-protocol-uri', {})}>
-                复制 snowmra://
-              </button>
               <button type="button" className="button small primary" disabled={!p.exists || !!busy} onClick={() => action('import-auth')}>
                 导入 JSON
               </button>
