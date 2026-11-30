@@ -256,7 +256,8 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
 
   function confirmCrop() {
     const img = imgRef.current;
-    if (!img) return;
+    const src = previewSrcRef.current;
+    if (!img || !src) return;
     const out = document.createElement('canvas');
     out.width = state.outputSize;
     out.height = state.outputSize;
@@ -269,7 +270,8 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
       ctx.fillStyle = state.bgColor;
       ctx.fillRect(0, 0, state.outputSize, state.outputSize);
     }
-    drawTransformedImage(ctx, img, img.naturalWidth, img.naturalHeight, img.naturalWidth, state.outputSize, state);
+    const displayW = img.naturalWidth || src.width;
+    drawTransformedImage(ctx, src, src.width, src.height, displayW, state.outputSize, state);
     onConfirm(out.toDataURL('image/png'), state.outputSize);
   }
 

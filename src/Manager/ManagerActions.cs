@@ -124,6 +124,10 @@ internal sealed class ManagerActions(
                 return await FetchSiteIconAsync(Read<PathRequest>(request).Path);
             case "pick-icon-image":
                 return await PickIconImageAsync();
+            case "store-icon-preview":
+                var previewData = Read<SaveFileRequest>(request).Value ?? throw new UserError("无法读取图标数据。");
+                var (previewBytes, previewIsIco) = DecodeIconData(previewData);
+                return StorePreview(previewBytes, previewIsIco ? "image/x-icon" : "image/png");
         }
 
         var id = ReadProfileId(request);

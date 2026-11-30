@@ -111,8 +111,13 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
         sourceHeight={iconEditor.height}
         backLabel="新建环境"
         onCancel={() => setIconEditor(null)}
-        onConfirm={(pngUrl, size) => {
-          setIconData(pngUrl);
+        onConfirm={async (pngUrl, size) => {
+          try {
+            const previewUrl = await send<string>('store-icon-preview', { value: pngUrl });
+            setIconData(previewUrl);
+          } catch {
+            setIconData(pngUrl);
+          }
           setIconMeta({ width: size, height: size });
           setIconEditor(null);
         }}
