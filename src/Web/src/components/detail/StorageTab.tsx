@@ -1,4 +1,5 @@
 import type { Profile } from '../../model';
+import { TabHeader } from './TabHeader';
 import { formatBytes, type ProfileAction, type StorageData } from './types';
 
 interface Props {
@@ -26,29 +27,31 @@ const files = [
 export function StorageTab({ profile: p, storage, loading, error, hidden, onRefresh, action, open }: Props) {
   return (
     <section className="storage-panel" role="tabpanel" id="panel-storage" aria-labelledby="tab-storage" hidden={hidden}>
-      <div className="tab-header">
-        <div className="tab-stats">
-          <div className="stat-card">
-            <span>总占用</span>
-            <strong>{storage ? formatBytes(storage.totalBytes) : loading ? '计算中…' : '—'}</strong>
+      <TabHeader
+        stats={[
+          { label: '总占用', value: storage ? formatBytes(storage.totalBytes) : loading ? '计算中…' : '—' },
+          { label: '配置与会话', value: storage ? formatBytes(storage.homeBytes) : '—' },
+          { label: '客户端数据', value: storage ? formatBytes(storage.desktopBytes) : '—' },
+          { label: '工作目录', value: storage ? formatBytes(storage.workspaceBytes) : '—' }
+        ]}
+        loading={loading}
+        disabled={!p.exists}
+        onRefresh={onRefresh}
+      />
+      {storage && storage.totalBytes > 0 && (
+        <div className="tab-bar-wrap">
+          <div className="seg-bar" aria-hidden="true">
+            <i className="seg-a" style={{ width: `${(storage.homeBytes / storage.totalBytes) * 100}%` }} />
+            <i className="seg-b" style={{ width: `${(storage.desktopBytes / storage.totalBytes) * 100}%` }} />
+            <i className="seg-c" style={{ width: `${(storage.workspaceBytes / storage.totalBytes) * 100}%` }} />
           </div>
-          <div className="stat-card">
-            <span>配置与会话</span>
-            <strong>{storage ? formatBytes(storage.homeBytes) : '—'}</strong>
-          </div>
-          <div className="stat-card">
-            <span>客户端数据</span>
-            <strong>{storage ? formatBytes(storage.desktopBytes) : '—'}</strong>
-          </div>
-          <div className="stat-card">
-            <span>工作目录</span>
-            <strong>{storage ? formatBytes(storage.workspaceBytes) : '—'}</strong>
+          <div className="visual-legend">
+            <span><em className="seg-a" />配置与会话</span>
+            <span><em className="seg-b" />客户端数据</span>
+            <span><em className="seg-c" />工作目录</span>
           </div>
         </div>
-        <button type="button" className="button small" disabled={loading || !p.exists} onClick={onRefresh}>
-          刷新
-        </button>
-      </div>
+      )}
       {error && <p className="tab-note">{error}</p>}
       <div className="files-panel">
         <section>

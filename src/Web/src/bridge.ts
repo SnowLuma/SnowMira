@@ -1,7 +1,8 @@
 import type { Running } from './model';
 
 type EventData = { type: 'window-state'; maximized: boolean; backdropAvailable: boolean } | { type: 'running'; running: Running }
-  | { type: 'update-progress'; percent: number };
+  | { type: 'update-progress'; percent: number }
+  | { type: 'protocol'; id?: string; message?: string; error?: string };
 type Reply = { requestId: string; ok: boolean; result?: unknown; error?: string };
 interface WebView {
   postMessage(message: object): void;

@@ -8,14 +8,15 @@ internal static class Program
     private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         SetCurrentProcessExplicitAppUserModelID("SnowLuma.SnowMira");
         ApplicationConfiguration.Initialize();
+        var protocolUri = Array.Find(args, a => a.StartsWith("snowmra://", StringComparison.OrdinalIgnoreCase));
         using var instance = new Mutex(true, $"Local\\{AppName}", out var firstInstance);
         if (!firstInstance)
         {
-            try { ManagerActivation.Forward(); }
+            try { ManagerActivation.Forward(protocolUri); }
             catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException)
             {
                 NoticeWindow.Display("无法联系已打开的管理器，请从托盘退出管理器后重试。");
@@ -24,7 +25,7 @@ internal static class Program
         }
 
         ManagerWindow manager;
-        try { manager = new ManagerWindow(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)); }
+        try { manager = new ManagerWindow(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), protocolUri); }
         catch (UserError error) { NoticeWindow.Display(error.Message); return; }
         using (manager) Run(manager);
     }

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 
 namespace SnowMira;
@@ -104,6 +106,10 @@ internal sealed class ManagerActions(
                     create.Model, create.Endpoint, create.GroupId, create.ApiKey, Preferences.AutoManageShortcuts,
                     Preferences.WindowLabelsEnabled, Preferences.CodexExecutable, Preferences.AutoApplySystemProxy);
                 return new { created.Id, shortcutEnabled = created.ShortcutEnabled };
+            case "check-clipboard-conn":
+                return ReadClipboardNewApiConn();
+            case "fetch-site-title":
+                return await FetchSiteTitleAsync(Read<PathRequest>(request).Path);
         }
 
         var id = ReadProfileId(request);
@@ -144,6 +150,10 @@ internal sealed class ManagerActions(
                 return ProfileInspector.ReadSessionDetail(profile, req.SessionId ?? "", req.Archived);
             }),
             "read-billing" => await Task.Run(() => ProfileInspector.ReadBilling(profile)),
+            "export-auth-json" => ExportAuthJson(profile, Read<FormatRequest>(request).Format ?? ""),
+            "import-auth-json" => ImportAuthJson(profile, Read<SaveFileRequest>(request).Value ?? ""),
+            "copy-protocol-uri" => CopyProtocolUri(profile),
+            "set-installation-id" => SetInstallationId(profile, Read<SaveFileRequest>(request).Value),
             "repair-shortcut" => RepairShortcut(id),
             "locate-shortcut" => LocateShortcut(profile),
             "start" => await runtime.StartAsync(profile),
@@ -350,6 +360,136 @@ internal sealed class ManagerActions(
         return normalized;
     }
 
+    private static string ExportAuthJson(Profile profile, string format)
+    {
+        var json = ProfileAuth.Export(profile, format);
+        Clipboard.SetText(json);
+        return $"已复制 {format.ToUpperInvariant()} 格式配置到剪贴板。";
+    }
+
+    private static string ImportAuthJson(Profile profile, string json)
+    {
+        ProfileAuth.Import(profile, json);
+        return "已导入凭证并更新接入配置。";
+    }
+
+    private static string CopyProtocolUri(Profile profile)
+    {
+        var uri = ProfileAuth.BuildProtocolUri(profile);
+        Clipboard.SetText(uri);
+        return "已复制 snowmra:// 一键配置链接到剪贴板。";
+    }
+
+    private static string SetInstallationId(Profile profile, string? value)
+    {
+        profile.RequireRoot();
+        Directory.CreateDirectory(profile.Home);
+        string id;
+        if (string.IsNullOrWhiteSpace(value))
+            id = Guid.NewGuid().ToString("D");
+        else if (Guid.TryParse(value.Trim(), out var guid))
+            id = guid.ToString("D");
+        else
+            throw new UserError("请输入有效的 UUID 格式 Install ID。");
+        LocalFiles.WriteText(Path.Combine(profile.Home, "installation_id"), id);
+        return id;
+    }
+
+    public (Guid? Id, string Message) HandleProtocolUri(string rawUri)
+    {
+        if (!Uri.TryCreate(rawUri, UriKind.Absolute, out var uri) || !uri.Scheme.Equals("snowmra", StringComparison.OrdinalIgnoreCase))
+            throw new UserError("无效的 snowmra:// 链接。");
+
+        var query = ParseQuery(uri.Query);
+        if (uri.Host.Equals("open", StringComparison.OrdinalIgnoreCase))
+        {
+            if (query.TryGetValue("id", out var idStr) && Guid.TryParse(idStr, out var targetId))
+                return (profiles.Find(targetId).Id, "已定位到环境。");
+            throw new UserError("snowmra://open 缺少有效的 id 参数。");
+        }
+
+        string? decodedJson = DecodeJsonParam(FirstQuery(query, "json", "auth"));
+        var endpoint = FirstQuery(query, "endpoint", "baseUrl", "base_url");
+        var apiKey = FirstQuery(query, "apiKey", "api_key", "key");
+        var model = FirstQuery(query, "model");
+        var proxy = FirstQuery(query, "proxy");
+        var mode = FirstQuery(query, "mode") ?? (!string.IsNullOrWhiteSpace(apiKey) || !string.IsNullOrWhiteSpace(endpoint) ? "api-key" : "oauth");
+        var name = FirstQuery(query, "name") ?? (Uri.TryCreate(endpoint, UriKind.Absolute, out var ep) ? ep.Host : "新环境");
+
+        var root = AllocateEnvironmentDirectory(name);
+        var created = profiles.Create(
+            name,
+            root,
+            mode,
+            model,
+            endpoint,
+            groupId: null,
+            apiKey: mode == "api-key" ? (string.IsNullOrWhiteSpace(apiKey) ? "sk-pending" : apiKey) : null,
+            createShortcut: Preferences.AutoManageShortcuts,
+            labels: Preferences.WindowLabelsEnabled,
+            executable: Preferences.CodexExecutable,
+            applySystemProxy: string.IsNullOrWhiteSpace(proxy) && Preferences.AutoApplySystemProxy);
+
+        if (!string.IsNullOrWhiteSpace(proxy))
+            LocalFiles.WriteText(created.DotEnvPath, DotEnv.SetProxy(LocalFiles.ReadText(created.DotEnvPath), proxy));
+
+        if (!string.IsNullOrWhiteSpace(decodedJson))
+            ProfileAuth.Import(created, decodedJson);
+
+        return (created.Id, $"已通过 snowmra:// 创建隔离环境「{created.Name}」。");
+    }
+
+    private string AllocateEnvironmentDirectory(string name)
+    {
+        var safe = Profile.FileNamePart(name.Trim());
+        if (string.IsNullOrWhiteSpace(safe)) safe = "env";
+        var baseDir = Path.Combine(DefaultEnvironmentDirectory, safe);
+        if (!Directory.Exists(baseDir)) return baseDir;
+        for (int i = 2; i < 1000; i++)
+        {
+            var candidate = $"{baseDir}-{i}";
+            if (!Directory.Exists(candidate)) return candidate;
+        }
+        return $"{baseDir}-{Guid.NewGuid().ToString("N")[..6]}";
+    }
+
+    private static string? FirstQuery(Dictionary<string, string> query, params string[] keys)
+    {
+        foreach (var key in keys)
+            if (query.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)) return value;
+        return null;
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=');
+            var key = Uri.UnescapeDataString(eq >= 0 ? part[..eq] : part);
+            var val = eq >= 0 ? Uri.UnescapeDataString(part[(eq + 1)..].Replace('+', ' ')) : "";
+            if (!string.IsNullOrEmpty(key)) result[key] = val;
+        }
+        return result;
+    }
+
+    private static string? DecodeJsonParam(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith('{')) return trimmed;
+        try
+        {
+            var padded = trimmed.Replace('-', '+').Replace('_', '/');
+            padded += (padded.Length % 4) switch { 2 => "==", 3 => "=", _ => "" };
+            return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
     private string RepairShortcut(Guid id)
     {
         profiles.SetShortcutEnabled(id, true);
@@ -421,11 +561,27 @@ internal sealed class ManagerActions(
             config?.Mode,
             endpoint = config?.DisplayUrl,
             proxy = exists && error is null ? TryReadProxySafe(profile.DotEnvPath) : null,
+            installationId = exists ? TryReadInstallationId(profile.Home) : null,
             oauthInterceptEnabled = profile.Settings?.OAuthInterceptEnabled ?? true,
             browserCommandTemplate = profile.Settings?.BrowserCommandTemplate,
             keyState,
             error
         };
+    }
+
+    private static string? TryReadInstallationId(string home)
+    {
+        var path = Path.Combine(home, "installation_id");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var raw = LocalFiles.ReadText(path).Trim();
+            return Guid.TryParseExact(raw, "D", out var guid) ? guid.ToString("D") : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or UserError)
+        {
+            return null;
+        }
     }
 
     private static string? TryReadProxySafe(string dotEnvPath)
@@ -523,6 +679,62 @@ internal sealed class ManagerActions(
         return new { autoStartEnabled = AutoStart.IsEnabled(), preferences = Preferences };
     }
 
+    private static object? ReadClipboardNewApiConn()
+    {
+        if (!Clipboard.ContainsText()) return null;
+        var raw = Clipboard.GetText().Trim();
+        if (!raw.StartsWith('{')) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("_type", out var t) || t.GetString() != "newapi_channel_conn") return null;
+            var key = root.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString()?.Trim() : null;
+            var url = root.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString()?.Trim() : null;
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(url)) return null;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return null;
+            return new { raw, key, url = uri.AbsoluteUri.TrimEnd('/'), host = uri.Host };
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static async Task<object> FetchSiteTitleAsync(string? rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return new { title = "" };
+
+        var siteUri = new Uri(uri, "/");
+        foreach (var useProxy in new[] { true, false })
+        {
+            try
+            {
+                using var handler = new HttpClientHandler { UseProxy = useProxy };
+                using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 SnowMira");
+                using var resp = await client.GetAsync(siteUri, HttpCompletionOption.ResponseHeadersRead);
+                if (!resp.IsSuccessStatusCode) continue;
+                var html = await resp.Content.ReadAsStringAsync();
+                var title = ExtractHtmlTitle(html);
+                if (!string.IsNullOrWhiteSpace(title)) return new { title };
+            }
+            catch { }
+        }
+        return new { title = uri.Host };
+    }
+
+    private static string? ExtractHtmlTitle(string html)
+    {
+        int start = html.IndexOf("<title", StringComparison.OrdinalIgnoreCase);
+        if (start < 0) return null;
+        int gt = html.IndexOf('>', start);
+        if (gt < 0) return null;
+        int end = html.IndexOf("</title>", gt + 1, StringComparison.OrdinalIgnoreCase);
+        if (end < 0) return null;
+        var text = WebUtility.HtmlDecode(html[(gt + 1)..end]).Trim();
+        return text.Length > 60 ? text[..60] : text;
+    }
+
     private sealed record AppearanceRequest(bool? TransparentBackground, int? BackgroundTransparency);
     private sealed record EnabledRequest(bool? Enabled);
     private sealed record AutoStartRequest(bool? Enabled, bool? Prompted);
@@ -535,5 +747,6 @@ internal sealed class ManagerActions(
     private sealed record EditEnvironmentRequest(Guid Id, string? Name, Guid? GroupId, string? Mode, string? Model, string? Endpoint, string? ApiKey);
     private sealed record SessionDetailRequest(Guid Id, string? SessionId, bool Archived);
     private sealed record SaveFileRequest(Guid Id, string? Value);
+    private sealed record FormatRequest(Guid Id, string? Format);
     private sealed record SetKeyRequest(Guid Id, string? Key);
 }

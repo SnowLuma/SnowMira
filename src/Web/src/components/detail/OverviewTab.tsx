@@ -1,5 +1,6 @@
 import { accessModes, type Profile } from '../../model';
-import { formatBytes, formatUsd, type BillingData, type DetailTab, type SessionsData, type StorageData } from './types';
+import { SessionRow } from './SessionRow';
+import { formatBytes, formatUsd, type BillingData, type DetailTab, type SessionItem, type SessionsData, type StorageData } from './types';
 
 interface Props {
   profile: Profile;
@@ -9,9 +10,12 @@ interface Props {
   billing: BillingData | null;
   hidden: boolean;
   onSelectTab(tab: DetailTab): void;
+  onOpenSession(item: SessionItem): void;
 }
 
-export function OverviewTab({ profile: p, pid, storage, sessions, billing, hidden, onSelectTab }: Props) {
+export function OverviewTab({ profile: p, pid, storage, sessions, billing, hidden, onSelectTab, onOpenSession }: Props) {
+  const recent = sessions?.sessions.slice(0, 5) ?? [];
+  const costById = new Map(billing?.sessions.map((s) => [s.id, s.costUsd]) ?? []);
   return (
     <section className="overview-tab" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" hidden={hidden}>
       <div className="overview-panel">
@@ -120,6 +124,30 @@ export function OverviewTab({ profile: p, pid, storage, sessions, billing, hidde
           </div>
         </button>
       </div>
+
+      {recent.length > 0 && (
+        <div className="overview-recent">
+          <div className="recent-head">
+            <span>最近会话</span>
+            <button type="button" className="inline-action" onClick={() => onSelectTab('sessions')}>
+              全部 {sessions?.totalCount ?? recent.length} 个会话
+            </button>
+          </div>
+          <div className="data-list">
+            {recent.map((item) => (
+              <SessionRow
+                key={item.id + (item.archived ? '-a' : '')}
+                item={item}
+                costUsd={costById.get(item.id)}
+                onClick={() => {
+                  onSelectTab('sessions');
+                  onOpenSession(item);
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

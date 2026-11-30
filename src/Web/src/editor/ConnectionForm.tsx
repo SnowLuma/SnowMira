@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pickDirectory, send } from '../bridge';
 import { ungrouped, type Group, type Profile } from '../model';
 import { groupColor } from '../directory/catalog';
@@ -6,10 +6,11 @@ import { SelectMenu } from '../components/DropdownMenu';
 import { DirectoryInput } from '../components/DirectoryInput';
 import { LineInput } from '../components/LineInput';
 import { FormPage } from './FormPage';
-import type { EditorActions } from './types';
+import type { CreatePrefill, EditorActions } from './types';
 
 interface Props extends EditorActions {
   profile?: Profile;
+  prefill?: CreatePrefill;
   groups: Group[];
   defaultParent: string;
 }
@@ -20,12 +21,24 @@ function suggestedDirectory(parent: string, name: string) {
   return child ? prefix + child : prefix;
 }
 
-export function ConnectionForm({ profile, groups, defaultParent, close, saved }: Props) {
+export function ConnectionForm({ profile, prefill, groups, defaultParent, close, saved }: Props) {
   const [mode, setMode] = useState(profile ? profile.mode : 'api-key');
   const [name, setName] = useState(profile?.name ?? '');
   const [groupId, setGroupId] = useState(profile?.groupId ?? '');
   const [manualDirectory, setManualDirectory] = useState<string | null>(null);
+  const nameEditedRef = useRef(false);
   const directory = manualDirectory ?? suggestedDirectory(defaultParent, name);
+
+  useEffect(() => {
+    if (profile || !prefill?.endpoint) return;
+    let active = true;
+    void send<{ title: string }>('fetch-site-title', { path: prefill.endpoint })
+      .then((res) => {
+        if (active && !nameEditedRef.current && res.title) setName(res.title);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [profile, prefill?.endpoint]);
   return <FormPage id="create" title={profile ? '编辑环境' : '新建环境'} backLabel={profile?.name ?? '项目管理'}
     confirm={profile ? '保存' : '创建'} submitId="connection-submit" close={close} submit={async form => {
       const fields = Object.fromEntries(form);
@@ -40,7 +53,7 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
     {({ perform }) => <>
       <section className="editor-section"><h2>环境</h2><div className="environment-location">
         <div className="environment-identity">
-          <label id="environment-name">环境名称<LineInput name="name" value={name} onChange={e => setName(e.currentTarget.value)}
+          <label id="environment-name">环境名称<LineInput name="name" value={name} onChange={e => { nameEditedRef.current = true; setName(e.currentTarget.value); }}
             data-focus="" autoComplete="off" maxLength={60} placeholder="例如：个人工作" required/></label>
           {groups.length > 0 && <div className="connection-row" id="create-group-field"><span>分组</span>
             <SelectMenu
@@ -76,13 +89,14 @@ export function ConnectionForm({ profile, groups, defaultParent, close, saved }:
               onChange={() => setMode('oauth')}/><span>官方 OAuth</span></label>
           </div>
         </div>
-        <label className="connection-row" id="custom-endpoint" hidden={mode !== 'api-key'}>API 地址<LineInput name="endpoint" defaultValue={profile?.endpoint ?? ''}
+        <label className="connection-row" id="custom-endpoint" hidden={mode !== 'api-key'}>API 地址<LineInput name="endpoint" defaultValue={profile?.endpoint ?? prefill?.endpoint ?? ''}
           disabled={mode !== 'api-key'} placeholder="https://api.openai.com/v1" maxLength={2048} autoComplete="off"/></label>
         <label className="connection-row" id="create-api-key" hidden={mode !== 'api-key'}>
           API 密钥
           <LineInput
             name="apiKey"
             type="text"
+            defaultValue={prefill?.apiKey ?? ''}
             disabled={mode !== 'api-key'}
             required={mode === 'api-key' && !profile}
             placeholder={profile?.keyState === 'saved' ? '留空保持不变' : 'sk-...'}

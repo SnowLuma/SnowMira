@@ -144,6 +144,7 @@ internal static class DesktopLocator
         private const int TotalMs = DelayMs + MoveMs + HoldMs + FadeMs;
 
         private readonly Screen _screen;
+        private readonly Rectangle _bounds;
         private readonly PointF _p0, _p1, _p2, _p3;
         private readonly string _profileName;
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
@@ -154,20 +155,23 @@ internal static class DesktopLocator
         {
             _profileName = profileName;
             _screen = Screen.FromPoint(targetScreen);
-            var bounds = _screen.Bounds;
+            _bounds = SystemInformation.VirtualScreen;
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            Bounds = bounds;
+            Bounds = _bounds;
 
-            var end = new PointF(targetScreen.X - bounds.Left, targetScreen.Y - bounds.Top);
-            var rawStart = new PointF(startScreen.X - bounds.Left, startScreen.Y - bounds.Top);
-            if (!_screen.Bounds.Contains(startScreen) || Distance(rawStart, end) < 80)
-                rawStart = new PointF(bounds.Width * 0.5f, bounds.Height * 0.5f);
-            if (Distance(rawStart, end) < 80)
-                rawStart = new PointF(Math.Clamp(end.X + 260, 40, bounds.Width - 40), Math.Clamp(end.Y + 180, 40, bounds.Height - 40));
+            var end = new PointF(targetScreen.X - _bounds.Left, targetScreen.Y - _bounds.Top);
+            var rawStart = new PointF(startScreen.X - _bounds.Left, startScreen.Y - _bounds.Top);
+            if (!_bounds.Contains(startScreen) || Distance(rawStart, end) < 80)
+            {
+                var relScreen = new RectangleF(_screen.Bounds.Left - _bounds.Left, _screen.Bounds.Top - _bounds.Top, _screen.Bounds.Width, _screen.Bounds.Height);
+                rawStart = new PointF(
+                    Math.Clamp(end.X + 260, relScreen.Left + 40, relScreen.Right - 40),
+                    Math.Clamp(end.Y + 180, relScreen.Top + 40, relScreen.Bottom - 40));
+            }
 
             _p0 = rawStart;
             _p3 = end;
@@ -198,6 +202,7 @@ internal static class DesktopLocator
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            SetWindowPos(Handle, new IntPtr(-1), _bounds.Left, _bounds.Top, _bounds.Width, _bounds.Height, 0x0010 /* SWP_NOACTIVATE */);
             RenderFrame();
         }
 
@@ -219,8 +224,8 @@ internal static class DesktopLocator
                 ? 1f - Math.Clamp((elapsed - (DelayMs + MoveMs + HoldMs)) / (float)FadeMs, 0f, 1f)
                 : 1f;
 
-            if (Width <= 0 || Height <= 0) return;
-            _frameBuffer ??= new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            if (_bounds.Width <= 0 || _bounds.Height <= 0) return;
+            _frameBuffer ??= new Bitmap(_bounds.Width, _bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(_frameBuffer))
             {
                 g.Clear(Color.Transparent);
@@ -334,7 +339,7 @@ internal static class DesktopLocator
             var textH = 26f;
 
             var work = _screen.WorkingArea;
-            var relWork = new RectangleF(work.Left - Left, work.Top - Top, work.Width, work.Height);
+            var relWork = new RectangleF(work.Left - _bounds.Left, work.Top - _bounds.Top, work.Width, work.Height);
             var goRight = anchor.X + 26f + textW <= relWork.Right - 16f;
             var elbowX = goRight ? anchor.X + 22f : anchor.X - 22f;
             var lineEndX = goRight ? elbowX + textW : elbowX - textW;
@@ -372,7 +377,7 @@ internal static class DesktopLocator
             {
                 var size = new SIZE(bmp.Width, bmp.Height);
                 var src = new POINT(0, 0);
-                var dst = new POINT(Left, Top);
+                var dst = new POINT(_bounds.Left, _bounds.Top);
                 var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
                 UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
             }
@@ -423,6 +428,9 @@ internal static class DesktopLocator
             return path;
         }
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; public POINT(int x, int y) { X = x; Y = y; } }

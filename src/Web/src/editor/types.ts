@@ -5,9 +5,13 @@ export interface SettingEditor {
   profile: Profile;
   value: string;
 }
+export interface CreatePrefill {
+  endpoint: string;
+  apiKey: string;
+}
 export type Editor = SettingEditor
-  | { kind: 'create'; profile?: Profile }
-  | { kind: 'rename' | 'unlink' | 'set-key'; profile: Profile };
+  | { kind: 'create'; profile?: Profile; prefill?: CreatePrefill }
+  | { kind: 'rename' | 'unlink' | 'set-key' | 'import-auth'; profile: Profile };
 
 export interface EditorActions {
   close(): void;

@@ -62,9 +62,10 @@ export function MarkdownBody({ text }: { text: string }) {
 
   while (i < lines.length) {
     const line = lines[i];
+    const trimmed = line.trimStart();
 
-    if (line.trimStart().startsWith('```')) {
-      const lang = line.trimStart().slice(3).trim();
+    if (trimmed.startsWith('```')) {
+      const lang = trimmed.slice(3).trim();
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trimStart().startsWith('```')) {

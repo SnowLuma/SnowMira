@@ -1,24 +1,17 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
-import { send } from '../bridge';
+import { useState, type KeyboardEvent } from 'react';
 import { groupColor } from '../directory/catalog';
 import { ungrouped, type Profile, type State } from '../model';
 import { DropdownMenu } from './DropdownMenu';
 import { AccessTab } from './detail/AccessTab';
 import { BillingTab } from './detail/BillingTab';
-import { MiscTab, NetworkTab } from './detail/NetworkMiscTabs';
+import { MiscTab } from './detail/MiscTab';
+import { NetworkTab } from './detail/NetworkTab';
 import { OverviewTab } from './detail/OverviewTab';
+import { SessionDetailPage } from './detail/SessionDetailPage';
 import { SessionsTab } from './detail/SessionsTab';
 import { StorageTab } from './detail/StorageTab';
-import {
-  detailTabs,
-  type BillingData,
-  type DetailTab,
-  type ProfileAction,
-  type SessionDetailData,
-  type SessionItem,
-  type SessionsData,
-  type StorageData
-} from './detail/types';
+import { detailTabs, type DetailTab, type ProfileAction } from './detail/types';
+import { useDetailData } from './detail/useDetailData';
 
 export type { ProfileAction };
 
@@ -31,6 +24,8 @@ interface Props {
   toggleOAuthIntercept(enabled: boolean): void;
   saveBrowserCommand(template: string | null): Promise<unknown>;
   saveEnvironment(fields: Record<string, unknown>): Promise<unknown>;
+  notify(message: string, shouldRefresh?: boolean): void;
+  saveInstallationId(value: string | null): Promise<unknown>;
   open(folder: string): void;
   move(group: string): void;
   back(): void;
@@ -45,66 +40,20 @@ export function Detail({
   toggleOAuthIntercept,
   saveBrowserCommand,
   saveEnvironment,
+  notify,
+  saveInstallationId,
   open,
   move,
   back
 }: Props) {
   const pid = state.running.pids[p.id];
   const [tab, setTab] = useState<DetailTab>('overview');
-  const [storage, setStorage] = useState<StorageData | null>(null);
-  const [sessions, setSessions] = useState<SessionsData | null>(null);
-  const [sessionDetail, setSessionDetail] = useState<SessionDetailData | null>(null);
-  const [billing, setBilling] = useState<BillingData | null>(null);
-  const [loadingTab, setLoadingTab] = useState<DetailTab | null>(null);
-  const [loadingSession, setLoadingSession] = useState(false);
-  const [tabError, setTabError] = useState<string | null>(null);
+  const detail = useDetailData(p.id, p.exists, tab);
 
   const groupDisabled = !state.groups.length || !!busy;
   const group = state.groups.find((g) => g.id === p.groupId) ?? ungrouped;
   const missingKey = p.keyState === 'missing';
   const canLaunch = !!pid || (!!p.client.executable && p.exists && !missingKey && !p.error);
-
-  async function loadTabData(target: DetailTab, force = false) {
-    if (!p.exists) return;
-    const loaders = {
-      storage: [!storage, 'read-storage', setStorage],
-      sessions: [!sessions, 'read-sessions', setSessions],
-      billing: [!billing, 'read-billing', setBilling]
-    } as const;
-    if (target === 'overview') {
-      await Promise.all(
-        Object.values(loaders)
-          .filter(([missing]) => missing)
-          .map(([, actionName, setter]) =>
-            send(actionName, { id: p.id }).then((data) => (setter as (v: never) => void)(data as never)).catch(() => {})
-          )
-      );
-      return;
-    }
-    const entry = target in loaders ? loaders[target as keyof typeof loaders] : null;
-    if (!entry || (!entry[0] && !force)) return;
-    setLoadingTab(target);
-    setTabError(null);
-    try { (entry[2] as (v: never) => void)(await send(entry[1], { id: p.id })); }
-    catch (e) { setTabError((e as Error).message); }
-    finally { setLoadingTab(null); }
-  }
-
-  async function openSession(item: SessionItem) {
-    setLoadingSession(true);
-    setTabError(null);
-    try {
-      setSessionDetail(await send<SessionDetailData>('read-session-detail', { id: p.id, sessionId: item.id, archived: item.archived }));
-    } catch (e) {
-      setTabError((e as Error).message);
-    } finally {
-      setLoadingSession(false);
-    }
-  }
-
-  useEffect(() => {
-    void loadTabData(tab);
-  }, [tab, p.id]);
 
   function switchTab(e: KeyboardEvent<HTMLDivElement>) {
     const keys = detailTabs.map((t) => t.key);
@@ -119,6 +68,10 @@ export function Detail({
     const next = keys[nextIndex];
     setTab(next);
     e.currentTarget.querySelector<HTMLButtonElement>('#tab-' + next)?.focus();
+  }
+
+  if (detail.sessionDetail) {
+    return <SessionDetailPage detail={detail.sessionDetail} onBack={detail.closeSession} />;
   }
 
   return (
@@ -231,11 +184,12 @@ export function Detail({
       <OverviewTab
         profile={p}
         pid={pid}
-        storage={storage}
-        sessions={sessions}
-        billing={billing}
+        storage={detail.storage}
+        sessions={detail.sessions}
+        billing={detail.billing}
         hidden={tab !== 'overview'}
         onSelectTab={setTab}
+        onOpenSession={detail.openSession}
       />
       <AccessTab
         profile={p}
@@ -246,34 +200,32 @@ export function Detail({
       />
       <StorageTab
         profile={p}
-        storage={storage}
-        loading={loadingTab === 'storage'}
-        error={tab === 'storage' ? tabError : null}
+        storage={detail.storage}
+        loading={detail.loadingTab === 'storage'}
+        error={tab === 'storage' ? detail.error : null}
         hidden={tab !== 'storage'}
-        onRefresh={() => void loadTabData('storage', true)}
+        onRefresh={() => detail.refresh('storage')}
         action={action}
         open={open}
       />
       <SessionsTab
         profile={p}
-        sessions={sessions}
-        sessionDetail={sessionDetail}
-        loading={loadingTab === 'sessions'}
-        loadingDetail={loadingSession}
-        error={tab === 'sessions' ? tabError : null}
+        sessions={detail.sessions}
+        loading={detail.loadingTab === 'sessions'}
+        loadingDetail={detail.loadingSession}
+        error={tab === 'sessions' ? detail.error : null}
         hidden={tab !== 'sessions'}
-        onRefresh={() => void loadTabData('sessions', true)}
-        onOpenSession={(item) => void openSession(item)}
-        onCloseDetail={() => setSessionDetail(null)}
+        onRefresh={() => detail.refresh('sessions')}
+        onOpenSession={detail.openSession}
         open={open}
       />
       <BillingTab
         profile={p}
-        billing={billing}
-        loading={loadingTab === 'billing'}
-        error={tab === 'billing' ? tabError : null}
+        billing={detail.billing}
+        loading={detail.loadingTab === 'billing'}
+        error={tab === 'billing' ? detail.error : null}
         hidden={tab !== 'billing'}
-        onRefresh={() => void loadTabData('billing', true)}
+        onRefresh={() => detail.refresh('billing')}
       />
       <NetworkTab profile={p} busy={busy} hidden={tab !== 'network'} action={action} />
       <MiscTab
@@ -284,6 +236,8 @@ export function Detail({
         toggleShortcut={toggleShortcut}
         toggleOAuthIntercept={toggleOAuthIntercept}
         saveBrowserCommand={saveBrowserCommand}
+        notify={notify}
+        saveInstallationId={saveInstallationId}
       />
     </article>
   );

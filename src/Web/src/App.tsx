@@ -33,6 +33,8 @@ export function App() {
   const lastLayout = useRef<Layout | null>(null);
   const latestRunning = useRef<Running | null>(null);
 
+  const [clipboardConn, setClipboardConn] = useState<{ raw: string; key: string; url: string; host: string } | null>(null);
+  const lastClipboard = useRef<string>('');
   const profile = state?.profiles.find((item) => item.id === detailId);
   const activeRoute = settingsOpen ? 'settings' : editor ? 'editor' : profile ? 'detail' : 'home';
   const pageId = activeRoute === 'settings' ? 'settings' : activeRoute === 'editor' ? 'edit-' + editor!.kind : profile?.id ?? null;
@@ -94,6 +96,16 @@ export function App() {
         setState((current) => current && { ...current, backdropAvailable: data.backdropAvailable });
       }
       if (data.type === 'update-progress') setUpdatePercent(data.percent);
+      if (data.type === 'protocol') {
+        if (data.error) report(data.error);
+        else {
+          void run('protocol', async () => {
+            await refresh(data.id);
+            setSettingsOpen(false);
+            if (data.message) setToast({ message: data.message });
+          });
+        }
+      }
       if (data.type === 'running' && (!latestRunning.current || data.running.version >= latestRunning.current.version)) {
         latestRunning.current = data.running;
         setState((previous) => previous && { ...previous, running: data.running });
@@ -102,6 +114,23 @@ export function App() {
     void run('state', () => refresh());
     return off;
   }, []);
+
+  useEffect(() => {
+    if (!state || activeRoute !== 'home' || !state.preferences.autoStartPrompted) return;
+    const checkClipboard = () => {
+      void send<{ raw: string; key: string; url: string; host: string } | null>('check-clipboard-conn')
+        .then((res) => {
+          if (res && res.raw !== lastClipboard.current) {
+            lastClipboard.current = res.raw;
+            setClipboardConn(res);
+          }
+        })
+        .catch(() => {});
+    };
+    checkClipboard();
+    window.addEventListener('focus', checkClipboard);
+    return () => window.removeEventListener('focus', checkClipboard);
+  }, [!!state, activeRoute, state?.preferences.autoStartPrompted]);
 
   useEffect(() => {
     const border = 5;
@@ -218,6 +247,7 @@ export function App() {
       case 'rename':
       case 'unlink':
       case 'set-key':
+      case 'import-auth':
         return showEditor({ kind: action, profile });
       case 'env':
       case 'toml':
@@ -390,6 +420,19 @@ export function App() {
                   setToast({ message });
                 })
               }
+              notify={(message, shouldRefresh) =>
+                void run('notify', async () => {
+                  if (shouldRefresh) await refresh();
+                  setToast({ message });
+                })
+              }
+              saveInstallationId={(value) =>
+                run('installation-id', async () => {
+                  const next = await send<string>('set-installation-id', { id: profile.id, value });
+                  patchProfile(profile.id, { installationId: next });
+                  setToast({ message: '已保存 Install ID。' });
+                })
+              }
               move={(group) =>
                 void execute('organize', () =>
                   saveLayout(moveMembers(layoutOf(state), [profile.id], { group: group || ungrouped.id }))
@@ -489,6 +532,29 @@ export function App() {
                 </button>
                 <button className="button primary" disabled={!!busy} onClick={() => void changeAutoStart(true, true)}>
                   开启
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {clipboardConn && activeRoute === 'home' && (
+          <div className="modal-backdrop" role="presentation">
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="clipboard-conn-title">
+              <h2 id="clipboard-conn-title">检测到接入配置</h2>
+              <p>剪贴板中包含 {clipboardConn.host} 的 NewAPI 接入信息，是否新建隔离环境？</p>
+              <div className="modal-actions">
+                <button className="button" onClick={() => setClipboardConn(null)}>
+                  忽略
+                </button>
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    const prefill = { endpoint: clipboardConn.url, apiKey: clipboardConn.key };
+                    setClipboardConn(null);
+                    setEditor({ kind: 'create', prefill });
+                  }}
+                >
+                  新建环境
                 </button>
               </div>
             </div>

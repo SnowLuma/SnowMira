@@ -34,5 +34,11 @@ Source: "..\dist\publish\*"; DestDir: "{app}"; Excludes: "AppInfo.iss"; Flags: r
 Name: "{group}\SnowMira"; Filename: "{app}\SnowMira.exe"
 Name: "{autodesktop}\SnowMira"; Filename: "{app}\SnowMira.exe"; Tasks: desktopicon
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\snowmra"; ValueType: string; ValueName: ""; ValueData: "URL:SnowMira Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\snowmra"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\snowmra\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\SnowMira.exe,0"
+Root: HKCU; Subkey: "Software\Classes\snowmra\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\SnowMira.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\SnowMira.exe"; Description: "启动 SnowMira"; Flags: nowait postinstall skipifsilent

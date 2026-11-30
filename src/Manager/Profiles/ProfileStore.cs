@@ -93,6 +93,7 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
             Directory.CreateDirectory(root);
             EnsureLayout(profile);
             File.WriteAllText(profile.ConfigPath, config);
+            File.WriteAllText(Path.Combine(profile.Home, "installation_id"), Guid.NewGuid().ToString("D"));
             if (!string.IsNullOrWhiteSpace(apiKey))
                 ProfileConfig.SaveApiKey(profile, apiKey);
             if (applySystemProxy && DotEnv.TryGetSystemProxy() is { } proxyAddress)

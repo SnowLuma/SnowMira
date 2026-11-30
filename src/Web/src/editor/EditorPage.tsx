@@ -1,5 +1,6 @@
 import type { State } from '../model';
 import { ApiKeyForm } from './ApiKeyForm';
+import { AuthImportForm } from './AuthImportForm';
 import { ConnectionForm } from './ConnectionForm';
 import { ProfileForm } from './ProfileForm';
 import { ProxyForm } from './ProxyForm';
@@ -15,8 +16,10 @@ export function EditorPage({ editor, state, ...actions }: EditorActions & { edit
       return <SettingsForm {...actions} editor={editor} />;
     case 'set-key':
       return <ApiKeyForm {...actions} profile={editor.profile} />;
+    case 'import-auth':
+      return <AuthImportForm {...actions} profile={editor.profile} />;
     case 'create':
-      return <ConnectionForm {...actions} profile={editor.profile} groups={state.groups} defaultParent={state.defaultParent} />;
+      return <ConnectionForm {...actions} profile={editor.profile} prefill={editor.prefill} groups={state.groups} defaultParent={state.defaultParent} />;
     case 'rename':
     case 'unlink':
       return <ProfileForm {...actions} profile={editor.profile} kind={editor.kind} />;

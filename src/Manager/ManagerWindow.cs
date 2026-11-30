@@ -17,11 +17,13 @@ internal sealed partial class ManagerWindow : Form
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _trayMenu = new() { ShowImageMargin = false };
+    private string? _pendingProtocolUri;
     private bool _busy;
     private bool _exitRequested;
 
-    public ManagerWindow(string localDataDirectory)
+    public ManagerWindow(string localDataDirectory, string? initialProtocolUri = null)
     {
+        _pendingProtocolUri = initialProtocolUri;
         _dataDirectory = Path.Combine(localDataDirectory, Program.AppName);
         var icons = new ProfileIcons();
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify);
@@ -74,6 +76,14 @@ internal sealed partial class ManagerWindow : Form
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.DownloadStarting += (_, args) => args.Cancel = true;
             core.WebMessageReceived += ReceiveMessage;
+            core.NavigationCompleted += (_, _) =>
+            {
+                if (_pendingProtocolUri is { } pending)
+                {
+                    _pendingProtocolUri = null;
+                    ProcessProtocolUri(pending);
+                }
+            };
             core.Navigate(StartPage);
         }
         catch (WebView2RuntimeNotFoundException)
@@ -189,11 +199,32 @@ internal sealed partial class ManagerWindow : Form
             core.PostWebMessageAsJson(JsonSerializer.Serialize(payload, JsonOptions));
     }
 
-    internal void RequestActivation()
+    internal void RequestActivation(string? protocolUri = null)
     {
         if (!IsHandleCreated || IsDisposed) return;
-        try { BeginInvoke(RestoreManager); }
+        try
+        {
+            BeginInvoke(() =>
+            {
+                RestoreManager();
+                if (!string.IsNullOrEmpty(protocolUri))
+                    ProcessProtocolUri(protocolUri);
+            });
+        }
         catch (InvalidOperationException) { }
+    }
+
+    private void ProcessProtocolUri(string uri)
+    {
+        try
+        {
+            var (id, message) = _actions.HandleProtocolUri(uri);
+            Reply(new { type = "protocol", id, message });
+        }
+        catch (UserError error)
+        {
+            Reply(new { type = "protocol", error = error.Message });
+        }
     }
 
     private void RestoreManager()

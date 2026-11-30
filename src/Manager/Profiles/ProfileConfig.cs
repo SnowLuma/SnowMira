@@ -92,6 +92,14 @@ internal sealed record ProfileConfig(string? Model, string? BaseUrl, string Mode
         }
     }
 
+    public static string? ReadApiKey(Profile profile)
+    {
+        var config = ParseTable(LocalFiles.ReadText(profile.ConfigPath));
+        var provider = GetString(config, "model_provider") ?? "openai";
+        var token = GetString(GetTable(GetTable(config, "model_providers"), provider), "experimental_bearer_token");
+        return string.IsNullOrWhiteSpace(token) ? null : token;
+    }
+
     public static void SaveApiKey(Profile profile, string key)
     {
         profile.RequireRoot();

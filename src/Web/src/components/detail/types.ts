@@ -6,6 +6,7 @@ export type ProfileAction =
   | 'env'
   | 'proxy'
   | 'set-key'
+  | 'import-auth'
   | 'set-icon'
   | 'reset-icon'
   | 'repair-shortcut'
@@ -98,6 +99,9 @@ export interface BillingData {
     reasoningOutputTokens: number;
     totalTokens: number;
     costUsd: number;
+    inputCostUsd: number;
+    cachedCostUsd: number;
+    outputCostUsd: number;
     archived: boolean;
   }[];
 }
