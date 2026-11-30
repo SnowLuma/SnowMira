@@ -464,6 +464,21 @@
 .dock > div[data-new-drop] {
   color: var(--accent);
 }
+.dock > div[data-trash-drop] {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: var(--danger);
+}
+.dock > div[data-trash-drop][data-over='inside'] {
+  background: #fdecec !important;
+  border-bottom-color: var(--danger);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1.5px var(--danger) !important;
+}
 .dock > div[data-over='inside'] {
   background: transparent !important;
   border-bottom-color: var(--accent);

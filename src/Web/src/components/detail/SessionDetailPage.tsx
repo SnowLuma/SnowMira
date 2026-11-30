@@ -57,7 +57,7 @@ export function SessionDetailPage({ detail, onBack, onRequestTransfer }: Props) 
             setMenu({ x: rect.left, y: rect.bottom + 4, label: detail.title, payload: [detail.id] });
           }}
         >
-          复制 / 转移
+          操作
         </button>
       </div>
       <header className="session-detail-head">

@@ -388,6 +388,13 @@ export function App() {
               organize={(panel, done) => showEditor({ kind: 'organize', panel, done })}
               open={(item) => openDetail(item.id)}
               save={(next) => execute('organize', () => saveLayout(next))}
+              deleteProfiles={(ids) =>
+                run('delete-profiles', async () => {
+                  const message = await send<string>('delete-profiles', { ids });
+                  await refresh();
+                  setToast({ message });
+                })
+              }
               report={report}
               undo={history.current.length ? () => execute('organize', () => saveLayout(history.current.at(-1)!, true)) : undefined}
             />
@@ -441,6 +448,15 @@ export function App() {
                   patchProfile(profile.id, { installationId: next });
                   setToast({ message: '已保存 Install ID。' });
                 })
+              }
+              editTool={(toolKind, itemId) =>
+                toolKind === 'mcp'
+                  ? profileAction('toml')
+                  : void run('read-tool', async () => {
+                      editorTrigger.current = document.activeElement as HTMLElement;
+                      const { value } = await send<{ value: string }>('read-tool', { id: profile.id, kind: toolKind, itemId });
+                      setEditor({ kind: 'edit-tool', profile, toolKind, itemId, value });
+                    })
               }
               move={(group) =>
                 void execute('organize', () =>

@@ -31,6 +31,17 @@ export function DragOverlays({ drag, groups, peek, members, accent, dest }: Prop
           <div data-new-drop data-over={target?.newGroup ? 'inside' : undefined}>
             ＋ 新分组
           </div>
+          <div
+            className="dock-trash"
+            data-trash-drop
+            data-over={target?.trash ? 'inside' : undefined}
+            title="拖入直接删除环境及数据"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 4.2h11M6 4.2V2.7c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.5M4.2 4.2l.6 8.8c0 .6.5 1 1.1 1h4.2c.6 0 1-.4 1.1-1l.6-8.8M6.6 6.8v4.6M9.4 6.8v4.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            <span>删除</span>
+          </div>
         </div>
       )}
       {peek && peekGroup && (

@@ -190,6 +190,33 @@ internal static class ProfileTransfer
         }
     }
 
+    public static string ReadToolContent(Profile profile, string kind, string id)
+    {
+        profile.RequireRoot();
+        var path = ResolveToolFile(profile, kind, id);
+        return LocalFiles.ReadText(path);
+    }
+
+    public static void SaveToolContent(Profile profile, string kind, string id, string content)
+    {
+        profile.RequireRoot();
+        var path = ResolveToolFile(profile, kind, id);
+        LocalFiles.WriteText(path, content);
+    }
+
+    private static string ResolveToolFile(Profile profile, string kind, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Contains("..") || id.IndexOfAny(['\\', '/']) >= 0)
+            throw new UserError("无效的工具标识。");
+        return kind switch
+        {
+            "skill" => Path.Combine(profile.Home, "skills", id, "SKILL.md"),
+            "rule" => Path.Combine(profile.Home, "rules", id),
+            "agents" => Path.Combine(profile.Home, "AGENTS.md"),
+            _ => throw new UserError("该工具类型不支持直接编辑。")
+        };
+    }
+
     private static void CopyDirectory(string sourceDir, string targetDir)
     {
         Directory.CreateDirectory(targetDir);

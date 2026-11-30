@@ -11,6 +11,7 @@ export interface CreatePrefill {
 }
 export type Editor = SettingEditor
   | { kind: 'create'; profile?: Profile; prefill?: CreatePrefill }
+  | { kind: 'edit-tool'; profile: Profile; toolKind: 'skill' | 'rule' | 'agents'; itemId: string; value: string }
   | { kind: 'rename' | 'unlink' | 'set-key' | 'import-auth'; profile: Profile };
 
 export interface EditorActions {

@@ -193,6 +193,35 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
         shortcuts.Remove(path, () => Save(catalog));
     }
 
+    public List<Profile> DeleteWithData(IReadOnlyList<Guid> ids)
+    {
+        var catalog = Read();
+        var targets = new List<Profile>(ids.Count);
+        foreach (var id in ids.Distinct())
+        {
+            var profile = catalog.Profiles.Find(p => p.Id == id);
+            if (profile is not null) targets.Add(profile);
+        }
+        if (targets.Count == 0)
+            throw new UserError("找不到选中的环境，请刷新列表。");
+
+        foreach (var profile in targets)
+        {
+            catalog.Profiles.Remove(profile);
+            var shortcut = shortcuts.Find(profile);
+            if (shortcut is not null)
+                try { File.Delete(shortcut); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        Save(catalog);
+
+        foreach (var profile in targets)
+        {
+            if (Directory.Exists(profile.Root))
+                Directory.Delete(profile.Root, recursive: true);
+        }
+        return targets;
+    }
+
     public bool SetShortcutEnabled(Guid id, bool enabled)
     {
         SetShortcutEnabled(Find(id), enabled);

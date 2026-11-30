@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { Position } from './catalog';
 
 export type Payload = { kind: 'rows' | 'group'; ids: string[]; label: string };
-export type Destination = Position & { newGroup?: boolean; peek?: boolean; key: string };
+export type Destination = Position & { newGroup?: boolean; trash?: boolean; peek?: boolean; key: string };
 interface Drag {
   payload: Payload;
   x: number;
@@ -12,6 +12,7 @@ interface Drag {
 function locate(x: number, y: number, p: Payload): Destination | null {
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
+  if (p.kind === 'rows' && el.closest('[data-trash-drop]')) return { group: '', trash: true, key: 'trash' };
   if (p.kind === 'rows' && el.closest('[data-new-drop]')) return { group: '', newGroup: true, key: 'new' };
   if (p.kind === 'rows') {
     const r = el.closest<HTMLElement>('[data-row],[data-anchor-row]');

@@ -18,7 +18,6 @@ internal sealed partial class ManagerWindow : Form
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _trayMenu = new() { ShowImageMargin = false };
     private string? _pendingProtocolUri;
-    private bool _busy;
     private bool _exitRequested;
 
     public ManagerWindow(string localDataDirectory, string? initialProtocolUri = null)
@@ -150,7 +149,6 @@ internal sealed partial class ManagerWindow : Form
         if (args.Source != StartPage) return;
 
         string? requestId = null;
-        var acquired = false;
         try
         {
             using var json = JsonDocument.Parse(args.WebMessageAsJson);
@@ -163,8 +161,6 @@ internal sealed partial class ManagerWindow : Form
                 && request.TryGetProperty("requestId", out var idProp) && idProp.ValueKind == JsonValueKind.String
                 ? idProp.GetString() : null;
             if (requestId is null) return;
-            if (_busy) throw new UserError("上一项操作正在处理，请稍后重试。");
-            _busy = acquired = true;
             var result = action == "open-shortcut"
                 ? await _actions.OpenShortcutAsync(args.AdditionalObjects is [CoreWebView2File file]
                     ? file.Path : throw new UserError("请拖入一个 SnowMira 环境快捷方式。"))
@@ -187,10 +183,6 @@ internal sealed partial class ManagerWindow : Form
             Reply(new { requestId, ok = false, error });
         }
         catch (JsonException) { }
-        finally
-        {
-            if (acquired) _busy = false;
-        }
     }
 
     private void Reply(object payload)

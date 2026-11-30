@@ -17,11 +17,12 @@ interface Props {
   importProfile: () => void;
   active: boolean;
   save: SaveLayout;
+  deleteProfiles: (ids: string[]) => Promise<void>;
   undo?: () => Promise<void>;
   report: (message: string) => void;
 }
 
-export function Directory({ s, open, create, organize, importProfile, active, save, undo, report }: Props) {
+export function Directory({ s, open, create, organize, importProfile, active, save, deleteProfiles, undo, report }: Props) {
   const layout = layoutOf(s);
   const groups = layout.groups;
   const buckets = groupMembers(groups, s.profiles);
@@ -70,6 +71,10 @@ export function Directory({ s, open, create, organize, importProfile, active, sa
   const { drag, begin } = useDrag((payload, target) => {
     if (payload.kind === 'group') {
       void save(reorderGroup(layout, payload.ids[0], target.group, !!target.after)).catch((e) => report(e.message));
+      return;
+    }
+    if (target.trash) {
+      void deleteProfiles(payload.ids).then(clear).catch((e) => report(e.message));
       return;
     }
     if (target.newGroup) {

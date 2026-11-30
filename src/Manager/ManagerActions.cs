@@ -105,11 +105,25 @@ internal sealed class ManagerActions(
                 var created = profiles.Create(create.Name ?? "", create.Root ?? "", create.Mode ?? "",
                     create.Model, create.Endpoint, create.GroupId, create.ApiKey, Preferences.AutoManageShortcuts,
                     Preferences.WindowLabelsEnabled, Preferences.CodexExecutable, Preferences.AutoApplySystemProxy);
+                if (!string.IsNullOrWhiteSpace(create.IconData))
+                {
+                    var (iconBytes, isIco) = DecodeIconData(create.IconData);
+                    icons.SetCustomBytes(created, iconBytes, isIco);
+                    if (created.ShortcutEnabled)
+                        shortcuts.UpdateIcon(profiles.Find(created.Id));
+                }
                 return new { created.Id, shortcutEnabled = created.ShortcutEnabled };
+            case "delete-profiles":
+                var deleteReq = Read<DeleteProfilesRequest>(request);
+                return await DeleteProfilesAsync(deleteReq.Ids ?? []);
             case "check-clipboard-conn":
                 return ReadClipboardNewApiConn();
             case "fetch-site-title":
                 return await FetchSiteTitleAsync(Read<PathRequest>(request).Path);
+            case "fetch-site-icon":
+                return await FetchSiteIconAsync(Read<PathRequest>(request).Path);
+            case "pick-icon-image":
+                return await PickIconImageAsync();
         }
 
         var id = ReadProfileId(request);
@@ -150,6 +164,8 @@ internal sealed class ManagerActions(
             }),
             "read-billing" => await Task.Run(() => ProfileInspector.ReadBilling(profile)),
             "read-tools" => await Task.Run(() => ProfileTransfer.ReadTools(profile)),
+            "read-tool" => ReadTool(profile, Read<ToolContentRequest>(request)),
+            "save-tool" => SaveTool(profile, Read<ToolContentRequest>(request)),
             "transfer-sessions" => await Task.Run(() => TransferSessions(profile, Read<TransferSessionsRequest>(request))),
             "transfer-tool" => await Task.Run(() => TransferTool(profile, Read<TransferToolRequest>(request))),
             "export-auth-json" => ExportAuthJson(profile, Read<FormatRequest>(request).Format ?? ""),
@@ -360,6 +376,15 @@ internal sealed class ManagerActions(
         var target = profiles.Find(req.TargetId);
         int count = ProfileTransfer.TransferSessions(source, target, req.SessionIds ?? [], req.Move);
         return $"已{(req.Move ? "转移" : "复制")} {count} 个会话到「{target.Name}」。";
+    }
+
+    private static object ReadTool(Profile profile, ToolContentRequest req) =>
+        new { value = ProfileTransfer.ReadToolContent(profile, req.Kind ?? "", req.ItemId ?? "") };
+
+    private static string SaveTool(Profile profile, ToolContentRequest req)
+    {
+        ProfileTransfer.SaveToolContent(profile, req.Kind ?? "", req.ItemId ?? "", req.Value ?? "");
+        return $"已保存「{req.ItemId}」。";
     }
 
     private string TransferTool(Profile source, TransferToolRequest req)
@@ -701,12 +726,8 @@ internal sealed class ManagerActions(
         catch (JsonException) { return null; }
     }
 
-    private static async Task<object> FetchSiteTitleAsync(string? rawUrl)
+    private static async Task<(byte[] Bytes, string? MediaType)?> TryFetchBytesAsync(Uri url, int maxBytes = 8 * 1024 * 1024)
     {
-        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
-            return new { title = "" };
-
-        var siteUri = new Uri(uri, "/");
         foreach (var useProxy in new[] { true, false })
         {
             try
@@ -714,16 +735,112 @@ internal sealed class ManagerActions(
                 using var handler = new HttpClientHandler { UseProxy = useProxy };
                 using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 SnowMira");
-                using var resp = await client.GetAsync(siteUri, HttpCompletionOption.ResponseHeadersRead);
+                using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
                 if (!resp.IsSuccessStatusCode) continue;
-                var html = await resp.Content.ReadAsStringAsync();
-                var title = ExtractHtmlTitle(html);
-                if (!string.IsNullOrWhiteSpace(title)) return new { title };
+                var len = resp.Content.Headers.ContentLength;
+                if (len is > 0 && len.Value > maxBytes) continue;
+                var bytes = await resp.Content.ReadAsByteArrayAsync();
+                if (bytes.Length == 0 || bytes.Length > maxBytes) continue;
+                return (bytes, resp.Content.Headers.ContentType?.MediaType);
             }
             catch { }
         }
+        return null;
+    }
+
+    private static async Task<object> FetchSiteTitleAsync(string? rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return new { title = "" };
+
+        var page = await TryFetchBytesAsync(new Uri(uri, "/"), 2 * 1024 * 1024);
+        if (page is not null)
+        {
+            var title = ExtractHtmlTitle(System.Text.Encoding.UTF8.GetString(page.Value.Bytes));
+            if (!string.IsNullOrWhiteSpace(title)) return new { title };
+        }
         return new { title = uri.Host };
     }
+
+    private async Task<object?> PickIconImageAsync()
+    {
+        using var picker = new OpenFileDialog
+        {
+            Title = "选择环境图标图片",
+            Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.ico;*.svg;*.tif;*.tiff;*.avif;*.heic)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.ico;*.svg;*.tif;*.tiff;*.avif;*.heic|所有文件 (*.*)|*.*",
+            RestoreDirectory = true
+        };
+        if (picker.ShowDialog(owner) != DialogResult.OK) return null;
+        var bytes = await File.ReadAllBytesAsync(picker.FileName);
+        var (dataUrl, width, height, isIco) = await ProfileIcons.DecodeForEditorAsync(bytes, Path.GetExtension(picker.FileName));
+        return new { dataUrl, width, height, isIco };
+    }
+
+    private static async Task<object> FetchSiteIconAsync(string? rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new UserError("请先输入有效的 http 或 https API 地址。");
+
+        var siteUri = new Uri(uri, "/");
+        var candidates = new List<Uri>();
+        var page = await TryFetchBytesAsync(siteUri, 2 * 1024 * 1024);
+        if (page is not null)
+        {
+            var html = System.Text.Encoding.UTF8.GetString(page.Value.Bytes);
+            foreach (var href in ExtractIconHrefs(html))
+            {
+                if (Uri.TryCreate(siteUri, href, out var resolved) && resolved.Scheme is "http" or "https")
+                    candidates.Add(resolved);
+            }
+        }
+        candidates.Add(new Uri(siteUri, "/favicon.ico"));
+
+        foreach (var candidate in candidates.Distinct())
+        {
+            var res = await TryFetchBytesAsync(candidate);
+            if (res is null) continue;
+            var (bytes, mediaType) = res.Value;
+            if (mediaType is not null && mediaType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                var (dataUrl, width, height, isIco) = await ProfileIcons.DecodeForEditorAsync(bytes, Path.GetExtension(candidate.AbsolutePath));
+                return new { dataUrl, width, height, isIco };
+            }
+            catch (UserError) { }
+        }
+        throw new UserError("未能从该网站获取到可用图标。");
+    }
+
+    private static IEnumerable<string> ExtractIconHrefs(string html)
+    {
+        var matches = System.Text.RegularExpressions.Regex.Matches(
+            html,
+            @"<link\b[^>]*\brel\s*=\s*[""']([^""']*\bicon\b[^""']*)[""'][^>]*>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var ordered = matches
+            .Select(m => (tag: m.Value, rel: m.Groups[1].Value))
+            .OrderByDescending(x => x.rel.Contains("apple-touch-icon", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(x => x.tag.Contains(".png", StringComparison.OrdinalIgnoreCase));
+        foreach (var (tag, _) in ordered)
+        {
+            var hrefMatch = System.Text.RegularExpressions.Regex.Match(
+                tag,
+                @"\bhref\s*=\s*[""']([^""']+)[""']",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (hrefMatch.Success)
+                yield return WebUtility.HtmlDecode(hrefMatch.Groups[1].Value.Trim());
+        }
+    }
+
+    private static string GuessImageMime(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".svg" => "image/svg+xml",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".webp" => "image/webp",
+        ".gif" => "image/gif",
+        _ => "image/png"
+    };
 
     private static string? ExtractHtmlTitle(string html)
     {
@@ -737,18 +854,52 @@ internal sealed class ManagerActions(
         return text.Length > 60 ? text[..60] : text;
     }
 
+    private async Task<string> DeleteProfilesAsync(IReadOnlyList<Guid> ids)
+    {
+        if (ids.Count == 0) throw new UserError("请选择要删除的环境。");
+        var catalog = profiles.Read();
+        foreach (var id in ids.Distinct())
+        {
+            var p = catalog.Profiles.Find(x => x.Id == id);
+            if (p is not null)
+                await runtime.CloseAsync(p);
+        }
+        var deleted = await Task.Run(() => profiles.DeleteWithData(ids));
+        return deleted.Count == 1
+            ? $"已彻底删除「{deleted[0].Name}」及其数据。"
+            : $"已彻底删除 {deleted.Count} 个环境及其数据。";
+    }
+
+    private static (byte[] Bytes, bool IsIco) DecodeIconData(string raw)
+    {
+        var isIco = raw.StartsWith("data:image/x-icon", StringComparison.OrdinalIgnoreCase) ||
+                    raw.StartsWith("data:image/vnd.microsoft.icon", StringComparison.OrdinalIgnoreCase);
+        var comma = raw.IndexOf(',');
+        var base64 = comma >= 0 ? raw[(comma + 1)..] : raw;
+        try
+        {
+            return (Convert.FromBase64String(base64), isIco);
+        }
+        catch (FormatException)
+        {
+            throw new UserError("无法解析图标数据，请重新选择图片。");
+        }
+    }
+
     private sealed record AppearanceRequest(bool? TransparentBackground, int? BackgroundTransparency);
     private sealed record EnabledRequest(bool? Enabled);
     private sealed record AutoStartRequest(bool? Enabled, bool? Prompted);
     private sealed record PathRequest(string? Path);
     private sealed record OrganizeRequest(DirectoryLayout? Layout);
-    private sealed record CreateRequest(string? Name, string? Root, string? Mode, string? Model, string? Endpoint, Guid? GroupId, string? ApiKey);
+    private sealed record CreateRequest(string? Name, string? Root, string? Mode, string? Model, string? Endpoint, Guid? GroupId, string? ApiKey, string? IconData = null);
+    private sealed record DeleteProfilesRequest(Guid[]? Ids);
     private sealed record RenameRequest(Guid Id, string? Name);
     private sealed record OpenRequest(Guid Id, string? Folder);
     private sealed record EditEnvironmentRequest(Guid Id, string? Name, Guid? GroupId, string? Mode, string? Model, string? Endpoint, string? ApiKey);
     private sealed record SessionDetailRequest(Guid Id, string? SessionId, bool Archived);
     private sealed record TransferSessionsRequest(Guid Id, Guid TargetId, string[]? SessionIds, bool Move);
     private sealed record TransferToolRequest(Guid Id, Guid TargetId, string? Kind, string? ItemId, bool Move);
+    private sealed record ToolContentRequest(Guid Id, string? Kind, string? ItemId, string? Value);
     private sealed record SaveFileRequest(Guid Id, string? Value);
     private sealed record FormatRequest(Guid Id, string? Format);
     private sealed record SetKeyRequest(Guid Id, string? Key);

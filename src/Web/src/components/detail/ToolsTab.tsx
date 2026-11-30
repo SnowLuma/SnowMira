@@ -11,6 +11,7 @@ interface Props {
   error: string | null;
   hidden: boolean;
   onRefresh(): void;
+  onEdit(item: ToolItem): void;
   onRequestTransfer(move: boolean, item: ToolItem): void;
 }
 
@@ -21,7 +22,7 @@ const kindLabels: Record<ToolItem['kind'], string> = {
   agents: '全局指令'
 };
 
-export function ToolsTab({ profile: p, tools, loading, error, hidden, onRefresh, onRequestTransfer }: Props) {
+export function ToolsTab({ profile: p, tools, loading, error, hidden, onRefresh, onEdit, onRequestTransfer }: Props) {
   const [menu, setMenu] = useState<TransferMenuState<ToolItem> | null>(null);
   const items = tools?.items ?? [];
 
@@ -51,6 +52,7 @@ export function ToolsTab({ profile: p, tools, loading, error, hidden, onRefresh,
             <div
               className="data-row data-row-btn"
               key={`${item.kind}:${item.id}`}
+              onClick={() => onEdit(item)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 setMenu({ x: e.clientX, y: e.clientY, label: item.name, payload: item });
@@ -68,11 +70,12 @@ export function ToolsTab({ profile: p, tools, loading, error, hidden, onRefresh,
                   type="button"
                   className="button small"
                   onClick={(e) => {
+                    e.stopPropagation();
                     const rect = e.currentTarget.getBoundingClientRect();
                     setMenu({ x: rect.left, y: rect.bottom + 4, label: item.name, payload: item });
                   }}
                 >
-                  复制 / 转移
+                  操作
                 </button>
               </div>
             </div>

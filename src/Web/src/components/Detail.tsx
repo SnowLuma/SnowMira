@@ -29,6 +29,7 @@ interface Props {
   saveEnvironment(fields: Record<string, unknown>): Promise<unknown>;
   notify(message: string, shouldRefresh?: boolean): void;
   saveInstallationId(value: string | null): Promise<unknown>;
+  editTool(kind: ToolItem['kind'], itemId: string): void;
   open(folder: string): void;
   move(group: string): void;
   back(): void;
@@ -45,6 +46,7 @@ export function Detail({
   saveEnvironment,
   notify,
   saveInstallationId,
+  editTool,
   open,
   move,
   back
@@ -303,6 +305,7 @@ export function Detail({
         error={tab === 'tools' ? detail.error : null}
         hidden={tab !== 'tools'}
         onRefresh={() => detail.refresh('tools')}
+        onEdit={(item) => editTool(item.kind, item.id)}
         onRequestTransfer={(move, item) => setPendingTransfer({ kind: 'tool', move, item })}
       />
       <NetworkTab profile={p} busy={busy} hidden={tab !== 'network'} action={action} />

@@ -2,14 +2,17 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 
 namespace SnowMira;
 
 internal sealed class ProfileIcons
 {
-    private static readonly int[] Sizes = [16, 24, 32, 48, 64];
+    private static readonly int[] Sizes = [16, 24, 32, 48, 64, 128, 256];
     private static readonly Color[] Colors =
     [
         Color.FromArgb(42, 90, 119), Color.FromArgb(49, 103, 88), Color.FromArgb(100, 77, 135),
@@ -24,17 +27,27 @@ internal sealed class ProfileIcons
         if (file.Length is < 1 or > 8 * 1024 * 1024)
             throw new UserError("请选择不超过 8 MB 的 ICO 或 PNG 图标。");
 
+        var raw = new byte[file.Length];
+        file.ReadExactly(raw);
+        SetCustomBytes(profile, raw, Path.GetExtension(source).Equals(".ico", StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void SetCustomBytes(Profile profile, byte[] raw, bool isIco = false)
+    {
+        if (raw.Length is < 1 or > 8 * 1024 * 1024)
+            throw new UserError("请选择不超过 8 MB 的 ICO 或 PNG 图标。");
+
         byte[] iconData;
         try
         {
-            if (Path.GetExtension(source).Equals(".ico", StringComparison.OrdinalIgnoreCase))
+            if (isIco)
             {
-                iconData = new byte[file.Length];
-                file.ReadExactly(iconData);
+                iconData = raw;
             }
             else
             {
-                using var image = Image.FromStream(file, useEmbeddedColorManagement: false, validateImageData: true);
+                using var stream = new MemoryStream(raw, writable: false);
+                using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: true);
                 if (image.RawFormat.Guid != ImageFormat.Png.Guid || image.Width > 4096 || image.Height > 4096)
                     throw new UserError("请选择尺寸不超过 4096 × 4096 的 PNG 图标。");
                 iconData = Encode(size => RenderImage(image, size));
@@ -54,6 +67,81 @@ internal sealed class ProfileIcons
     {
         File.Delete(CustomPath(profile));
         EnvironmentSettings.Update(profile, settings => settings with { Icon = null });
+    }
+
+    public static async Task<(string DataUrl, int Width, int Height, bool IsIco)> DecodeForEditorAsync(byte[] bytes, string? extension = null)
+    {
+        if (bytes.Length is < 1 or > 16 * 1024 * 1024)
+            throw new UserError("请选择不超过 16 MB 的图片文件。");
+
+        var ext = extension?.ToLowerInvariant();
+        if (ext == ".svg" || LooksLikeSvg(bytes))
+            return ($"data:image/svg+xml;base64,{Convert.ToBase64String(bytes)}", 0, 0, false);
+
+        if (ext == ".ico" || (bytes.Length >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0))
+            return ($"data:image/x-icon;base64,{Convert.ToBase64String(bytes)}", 0, 0, true);
+
+        try
+        {
+            using var input = new InMemoryRandomAccessStream();
+            await input.WriteAsync(bytes.AsBuffer());
+            input.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(input);
+            var width = (int)decoder.PixelWidth;
+            var height = (int)decoder.PixelHeight;
+            if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
+                throw new UserError("图片尺寸过大或无效（最大支持 8192 × 8192）。");
+
+            var pixels = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                new BitmapTransform(),
+                ExifOrientationMode.RespectExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+
+            using var output = new InMemoryRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+            encoder.SetPixelData(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                decoder.PixelWidth,
+                decoder.PixelHeight,
+                96,
+                96,
+                pixels.DetachPixelData());
+            await encoder.FlushAsync();
+
+            var pngBytes = new byte[output.Size];
+            output.Seek(0);
+            await output.ReadAsync(pngBytes.AsBuffer(), (uint)output.Size, InputStreamOptions.None);
+            return ($"data:image/png;base64,{Convert.ToBase64String(pngBytes)}", width, height, false);
+        }
+        catch (UserError)
+        {
+            throw;
+        }
+        catch
+        {
+            try
+            {
+                using var ms = new MemoryStream(bytes, writable: false);
+                using var img = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: true);
+                using var png = new MemoryStream();
+                img.Save(png, ImageFormat.Png);
+                return ($"data:image/png;base64,{Convert.ToBase64String(png.ToArray())}", img.Width, img.Height, false);
+            }
+            catch
+            {
+                throw new UserError("无法解码所选图片，请确认文件未损坏且受 Windows 图片解码器支持。");
+            }
+        }
+    }
+
+    private static bool LooksLikeSvg(byte[] bytes)
+    {
+        var head = Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, 256)).TrimStart();
+        return head.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) ||
+               (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) && head.Contains("<svg", StringComparison.OrdinalIgnoreCase));
     }
 
     public string Resolve(Profile profile)
