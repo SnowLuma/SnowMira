@@ -101,6 +101,7 @@ export function Directory({ s, open, create, organize, importProfile, active, sa
       setPeek(null);
       return;
     }
+    setPeek((current) => (current && dropTarget?.group !== current.gid ? null : current));
     if (!peekId) return;
     const timer = setTimeout(() => {
       const host = root.current?.querySelector<HTMLElement>('[data-dock="' + CSS.escape(peekId) + '"]');
@@ -113,31 +114,34 @@ export function Directory({ s, open, create, organize, importProfile, active, sa
       });
     }, 470);
     return () => clearTimeout(timer);
-  }, [peekId, !!drag]);
+  }, [peekId, dropTarget?.group, !!drag]);
+
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (!active || drag) return;
+    const input = (e.target as HTMLElement).closest('input,select,textarea,[contenteditable=true]');
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      search.current?.focus();
+      return;
+    }
+    if (input) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      select(visible.map((p) => p.id));
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undo) {
+      e.preventDefault();
+      void undo().then(clear).catch((err) => report(err.message));
+    } else if (e.key === 'Escape') {
+      clear();
+    }
+  };
 
   useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (!active || drag) return;
-      const input = (e.target as HTMLElement).closest('input,select,textarea,[contenteditable=true]');
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        search.current?.focus();
-        return;
-      }
-      if (input) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-        e.preventDefault();
-        select(visible.map((p) => p.id));
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undo) {
-        e.preventDefault();
-        void undo().then(clear).catch((e) => report(e.message));
-      } else if (e.key === 'Escape') {
-        clear();
-      }
-    }
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  });
+    const onKey = (e: KeyboardEvent) => keyHandlerRef.current(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const edge = dropTarget?.after ? 'after' : 'before';
   const groupDrop = drag?.payload.kind === 'group' ? edge : 'inside';

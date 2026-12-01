@@ -18,6 +18,7 @@ internal static class ProfileTransfer
         if (validIds.Count == 0) throw new UserError("未选择有效的会话。");
 
         int fileCount = 0;
+        var matchedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var folder in new[] { "sessions", "archived_sessions" })
         {
             var srcDir = Path.Combine(source.Home, folder);
@@ -27,12 +28,14 @@ internal static class ProfileTransfer
             foreach (var file in Directory.EnumerateFiles(srcDir, "*.jsonl", SearchOption.AllDirectories).ToArray())
             {
                 var name = Path.GetFileName(file);
-                if (!validIds.Any(id => name.Contains(id, StringComparison.OrdinalIgnoreCase))) continue;
+                var matchedId = validIds.FirstOrDefault(id => name.Contains(id, StringComparison.OrdinalIgnoreCase));
+                if (matchedId is null) continue;
                 var rel = Path.GetRelativePath(srcDir, file);
                 var dstFile = Path.Combine(dstDir, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
                 File.Copy(file, dstFile, overwrite: true);
                 if (move) File.Delete(file);
+                matchedIds.Add(matchedId);
                 fileCount++;
             }
         }
@@ -40,8 +43,8 @@ internal static class ProfileTransfer
         if (fileCount == 0)
             throw new UserError("未找到对应的会话文件。");
 
-        TransferSessionIndexEntries(source.Home, target.Home, validIds, move);
-        return validIds.Count;
+        TransferSessionIndexEntries(source.Home, target.Home, matchedIds, move);
+        return matchedIds.Count;
     }
 
     private static void TransferSessionIndexEntries(string srcHome, string dstHome, HashSet<string> ids, bool move)
@@ -49,34 +52,44 @@ internal static class ProfileTransfer
         var srcIndex = Path.Combine(srcHome, "session_index.jsonl");
         if (!File.Exists(srcIndex)) return;
 
-        var lines = File.ReadAllLines(srcIndex);
         var movedLines = new List<string>();
         var keptLines = new List<string>();
 
-        foreach (var line in lines)
+        foreach (var line in File.ReadAllLines(srcIndex))
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            string? id = null;
-            try
-            {
-                using var doc = JsonDocument.Parse(line);
-                if (doc.RootElement.TryGetProperty("id", out var el) && el.ValueKind == JsonValueKind.String)
-                    id = el.GetString();
-            }
-            catch (JsonException) { }
-
+            var id = TryReadIndexId(line);
             if (id is not null && ids.Contains(id)) movedLines.Add(line);
             else keptLines.Add(line);
         }
 
-        if (movedLines.Count > 0)
+        if (movedLines.Count == 0) return;
+
+        var dstIndex = Path.Combine(dstHome, "session_index.jsonl");
+        Directory.CreateDirectory(dstHome);
+        var existingLines = File.Exists(dstIndex)
+            ? File.ReadAllLines(dstIndex).Where(l => IsUnmatchedIndexLine(l, ids)).ToList()
+            : [];
+        existingLines.AddRange(movedLines);
+        File.WriteAllLines(dstIndex, existingLines);
+        if (move)
+            File.WriteAllLines(srcIndex, keptLines);
+    }
+
+    private static bool IsUnmatchedIndexLine(string line, HashSet<string> ids)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return false;
+        return TryReadIndexId(line) is not { } id || !ids.Contains(id);
+    }
+
+    private static string? TryReadIndexId(string line)
+    {
+        try
         {
-            var dstIndex = Path.Combine(dstHome, "session_index.jsonl");
-            Directory.CreateDirectory(dstHome);
-            File.AppendAllLines(dstIndex, movedLines);
-            if (move)
-                File.WriteAllLines(srcIndex, keptLines);
+            using var doc = JsonDocument.Parse(line);
+            return doc.RootElement.TryGetProperty("id", out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
         }
+        catch (JsonException) { return null; }
     }
 
     public static object ReadTools(Profile profile)
@@ -117,12 +130,7 @@ internal static class ProfileTransfer
                 if (config.TryGetValue("mcp_servers", out var serversObj) && serversObj is TomlTable servers)
                 {
                     foreach (var (name, val) in servers)
-                    {
-                        var detail = val is TomlTable t
-                            ? (t.TryGetValue("command", out var cmd) ? cmd?.ToString() : t.TryGetValue("url", out var url) ? url?.ToString() : null) ?? "MCP"
-                            : "MCP";
-                        items.Add(new ToolItem(name, "mcp", name, detail));
-                    }
+                        items.Add(new ToolItem(name, "mcp", name, ReadMcpDetail(val)));
                 }
             }
             catch (TomlException) { }
@@ -224,6 +232,14 @@ internal static class ProfileTransfer
             File.Copy(file, Path.Combine(targetDir, Path.GetFileName(file)), overwrite: true);
         foreach (var dir in Directory.EnumerateDirectories(sourceDir))
             CopyDirectory(dir, Path.Combine(targetDir, Path.GetFileName(dir)));
+    }
+
+    private static string ReadMcpDetail(object? val)
+    {
+        if (val is not TomlTable t) return "MCP";
+        if (t.TryGetValue("command", out var cmd) && cmd?.ToString() is { Length: > 0 } command) return command;
+        if (t.TryGetValue("url", out var url) && url?.ToString() is { Length: > 0 } endpoint) return endpoint;
+        return "MCP";
     }
 
     private sealed record ToolItem(string Id, string Kind, string Name, string Detail);

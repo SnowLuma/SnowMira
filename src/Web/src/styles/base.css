@@ -41,10 +41,6 @@ button:focus-visible, input[type="checkbox"]:focus-visible, input[type="radio"]:
 }
 h1, h2, p { margin: 0; }
 
-.dot { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; background: #697d8b; }
-.live .dot { background: #25735d; }
-.problem .dot { background: var(--warn); }
-
 .path { display: block; overflow: hidden; color: var(--muted); font: 12px/1.55 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 
 .button {

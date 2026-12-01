@@ -47,7 +47,6 @@
 .modal-dialog p { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 @media (forced-colors: active) {
-  .key-input input:focus-visible { outline: 2px solid Highlight; }
   .button.primary { outline: 1px solid Highlight; }
   .switch { appearance: auto; }
   .switch::before { display: none; }

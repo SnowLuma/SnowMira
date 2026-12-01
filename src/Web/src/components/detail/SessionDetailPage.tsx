@@ -69,6 +69,7 @@ export function SessionDetailPage({ detail, onBack, onRequestTransfer }: Props) 
             <span className="mono">{formatUsd(detail.costUsd)}</span>
             <span>{formatTime(detail.updatedAt)}</span>
             {detail.cwd && <span className="mono">{detail.cwd}</span>}
+            <span className="mono" title="Session ID">{detail.id}</span>
           </div>
         </div>
       </header>

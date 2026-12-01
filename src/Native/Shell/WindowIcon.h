@@ -57,7 +57,10 @@ public:
             store->GetValue(PKEY_AppUserModel_ID, &appId_);
             stored_ = true;
         }
-        Write(store.Get(), PKEY_AppUserModel_RelaunchIconResource, path + L",0");
+        if (!path.empty())
+            Write(store.Get(), PKEY_AppUserModel_RelaunchIconResource, path + L",0");
+        else if (stored_)
+            store->SetValue(PKEY_AppUserModel_RelaunchIconResource, resource_);
         Write(store.Get(), PKEY_AppUserModel_ID, L"SnowMira.Environment." + id);
         store->Commit();
     }

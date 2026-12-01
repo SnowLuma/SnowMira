@@ -65,11 +65,20 @@ internal static class CodexDesktop
         var diagnostic = launcher.StandardError.ReadToEndAsync();
 
         var buffer = new byte[8];
-        await launcher.StandardOutput.BaseStream.ReadExactlyAsync(buffer);
+        int read = 0;
+        while (read < buffer.Length)
+        {
+            int n = await launcher.StandardOutput.BaseStream.ReadAsync(buffer.AsMemory(read));
+            if (n == 0) break;
+            read += n;
+        }
         await launcher.WaitForExitAsync();
 
-        int error = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(0, 4));
         var message = await diagnostic;
+        if (read < buffer.Length)
+            throw new UserError(string.IsNullOrWhiteSpace(message) ? $"启动器异常退出（退出码 {launcher.ExitCode}）。" : message);
+
+        int error = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(0, 4));
         if (error != 0) throw new UserError(string.IsNullOrWhiteSpace(message) ? $"启动器失败（错误码 {error}）。" : message);
         return "已打开 Codex。";
     }

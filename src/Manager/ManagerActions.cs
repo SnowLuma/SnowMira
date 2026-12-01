@@ -29,6 +29,15 @@ internal sealed class ManagerActions(
 {
     private readonly AppUpdates _updates = new();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly HttpClient ProxyFetchClient = CreateFetchClient(useProxy: true);
+    private static readonly HttpClient DirectFetchClient = CreateFetchClient(useProxy: false);
+
+    private static HttpClient CreateFetchClient(bool useProxy)
+    {
+        var client = new HttpClient(new HttpClientHandler { UseProxy = useProxy }) { Timeout = TimeSpan.FromSeconds(5) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 SnowMira");
+        return client;
+    }
     private string PreferencesPath => Path.Combine(dataDirectory, "preferences.json");
 
     public Preferences Preferences { get; private set; } = ReadPreferences(Path.Combine(dataDirectory, "preferences.json"));
@@ -131,15 +140,10 @@ internal sealed class ManagerActions(
         }
 
         var id = ReadProfileId(request);
-        switch (action)
+        if (action == "unlink")
         {
-            case "rename":
-                profiles.Rename(id, Read<RenameRequest>(request).Name ?? "");
-                _ = runtime.RefreshAsync(profiles.Read().Profiles.ToArray());
-                return "已更新环境名称。";
-            case "unlink":
-                profiles.Unlink(id);
-                return "已从管理列表移除。";
+            profiles.Unlink(id);
+            return "已从管理列表移除。";
         }
 
         var profile = await Task.Run(() => profiles.Find(id));
@@ -155,7 +159,6 @@ internal sealed class ManagerActions(
             "save-proxy" => SaveProxy(profile, Read<SaveFileRequest>(request)),
             "save-env" => SaveDotEnv(profile, Read<SaveFileRequest>(request)),
             "save-toml" => SaveToml(profile, Read<SaveFileRequest>(request)),
-            "set-key" => SetKey(profile, Read<SetKeyRequest>(request)),
             "set-shortcut" => profiles.SetShortcutEnabled(id, Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取快捷方式开关状态。")),
             "set-oauth-intercept" => SetOAuthIntercept(profile, Read<EnabledRequest>(request).Enabled ?? throw new UserError("无法读取 OAuth 拦截开关状态。")),
             "set-browser-command" => SetBrowserCommand(profile, Read<SaveFileRequest>(request).Value),
@@ -196,13 +199,10 @@ internal sealed class ManagerActions(
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or IOException
                 or UnauthorizedAccessException or System.Xml.XmlException)
             { autoError = "暂时无法查询本机 Codex 安装状态。"; }
-            string? path = null;
-            string? error = null;
-            try { path = Preferences.CodexExecutable is { } configured ? CodexDesktop.ValidateExecutable(configured) : autoPath; }
-            catch (UserError e) { error = e.Message; }
+            var (path, error) = ResolveClient(Preferences.CodexExecutable, autoPath, autoError);
             return (list, catalog.Groups, catalog.UngroupedIndex, catalog.UngroupedName,
                 list.Select(profile => Describe(profile, shortcutErrors.GetValueOrDefault(profile.Id), autoPath, autoError)).ToArray(),
-                path, error ?? (Preferences.CodexExecutable is null ? autoError : null));
+                path, error);
         });
         var running = await runtime.RefreshAsync(registered);
         return new
@@ -326,7 +326,6 @@ internal sealed class ManagerActions(
     {
         profiles.UpdateEnvironment(profile.Id, request.Name ?? "", request.GroupId, request.Mode ?? "",
             request.Model, request.Endpoint, request.ApiKey);
-        _ = runtime.RefreshAsync(profiles.Read().Profiles.ToArray());
         return "已保存环境设置。";
     }
 
@@ -456,17 +455,26 @@ internal sealed class ManagerActions(
             model,
             endpoint,
             groupId: null,
-            apiKey: mode == "api-key" ? (string.IsNullOrWhiteSpace(apiKey) ? "sk-pending" : apiKey) : null,
+            apiKey: mode == "api-key" && !string.IsNullOrWhiteSpace(apiKey) ? apiKey : null,
             createShortcut: Preferences.AutoManageShortcuts,
             labels: Preferences.WindowLabelsEnabled,
             executable: Preferences.CodexExecutable,
-            applySystemProxy: string.IsNullOrWhiteSpace(proxy) && Preferences.AutoApplySystemProxy);
+            applySystemProxy: string.IsNullOrWhiteSpace(proxy) && Preferences.AutoApplySystemProxy,
+            requireApiKey: false);
 
-        if (!string.IsNullOrWhiteSpace(proxy))
-            LocalFiles.WriteText(created.DotEnvPath, DotEnv.SetProxy(LocalFiles.ReadText(created.DotEnvPath), proxy));
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(proxy))
+                LocalFiles.WriteText(created.DotEnvPath, DotEnv.SetProxy(LocalFiles.ReadText(created.DotEnvPath), proxy));
 
-        if (!string.IsNullOrWhiteSpace(decodedJson))
-            ProfileAuth.Import(created, decodedJson);
+            if (!string.IsNullOrWhiteSpace(decodedJson))
+                ProfileAuth.Import(created, decodedJson);
+        }
+        catch
+        {
+            profiles.DeleteWithData([created.Id]);
+            throw;
+        }
 
         return (created.Id, $"已通过 snowmra:// 创建隔离环境「{created.Name}」。");
     }
@@ -537,14 +545,6 @@ internal sealed class ManagerActions(
         return null;
     }
 
-    private string SetKey(Profile profile, SetKeyRequest request)
-    {
-        ProfileConfig.SaveApiKey(profile, request.Key ?? "");
-        return runtime.Status.Pids.ContainsKey(profile.Id)
-            ? "API 密钥已保存。重启此环境的 Codex 后生效。"
-            : "API 密钥已保存。";
-    }
-
     private object Describe(Profile profile, string? shortcutError, string? autoExecutable, string? autoError)
     {
         ProfileConfig? config = null;
@@ -569,13 +569,7 @@ internal sealed class ManagerActions(
             error = "找不到环境目录。";
         }
 
-        var executable = autoExecutable;
-        var clientError = autoError;
-        if (profile.Settings?.CodexExecutable is { } configured)
-        {
-            try { executable = CodexDesktop.ValidateExecutable(configured); clientError = null; }
-            catch (UserError e) { executable = null; clientError = e.Message; }
-        }
+        var (executable, clientError) = ResolveClient(profile.Settings?.CodexExecutable, autoExecutable, autoError);
 
         return new
         {
@@ -599,6 +593,13 @@ internal sealed class ManagerActions(
             keyState,
             error
         };
+    }
+
+    private static (string? Executable, string? Error) ResolveClient(string? configured, string? autoPath, string? autoError)
+    {
+        if (configured is null) return (autoPath, autoError);
+        try { return (CodexDesktop.ValidateExecutable(configured), null); }
+        catch (UserError e) { return (null, e.Message); }
     }
 
     private static string? TryReadInstallationId(string home)
@@ -733,13 +734,10 @@ internal sealed class ManagerActions(
 
     private static async Task<(byte[] Bytes, string? MediaType)?> TryFetchBytesAsync(Uri url, int maxBytes = 8 * 1024 * 1024)
     {
-        foreach (var useProxy in new[] { true, false })
+        foreach (var client in new[] { ProxyFetchClient, DirectFetchClient })
         {
             try
             {
-                using var handler = new HttpClientHandler { UseProxy = useProxy };
-                using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 SnowMira");
                 using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
                 if (!resp.IsSuccessStatusCode) continue;
                 var len = resp.Content.Headers.ContentLength;
@@ -864,15 +862,6 @@ internal sealed class ManagerActions(
         }
     }
 
-    private static string GuessImageMime(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".svg" => "image/svg+xml",
-        ".jpg" or ".jpeg" => "image/jpeg",
-        ".webp" => "image/webp",
-        ".gif" => "image/gif",
-        _ => "image/png"
-    };
-
     private static string? ExtractHtmlTitle(string html)
     {
         int start = html.IndexOf("<title", StringComparison.OrdinalIgnoreCase);
@@ -889,12 +878,13 @@ internal sealed class ManagerActions(
     {
         if (ids.Count == 0) throw new UserError("请选择要删除的环境。");
         var catalog = profiles.Read();
-        foreach (var id in ids.Distinct())
-        {
-            var p = catalog.Profiles.Find(x => x.Id == id);
-            if (p is not null)
-                await runtime.CloseAsync(p);
-        }
+        var targets = ids.Distinct()
+            .Select(id => catalog.Profiles.Find(x => x.Id == id))
+            .OfType<Profile>()
+            .ToArray();
+        runtime.DetachProfiles(targets);
+        foreach (var p in targets)
+            await runtime.CloseAsync(p);
         var deleted = await Task.Run(() => profiles.DeleteWithData(ids));
         return deleted.Count == 1
             ? $"已彻底删除「{deleted[0].Name}」及其数据。"
@@ -933,7 +923,6 @@ internal sealed class ManagerActions(
     private sealed record OrganizeRequest(DirectoryLayout? Layout);
     private sealed record CreateRequest(string? Name, string? Root, string? Mode, string? Model, string? Endpoint, Guid? GroupId, string? ApiKey, string? IconData = null);
     private sealed record DeleteProfilesRequest(Guid[]? Ids);
-    private sealed record RenameRequest(Guid Id, string? Name);
     private sealed record OpenRequest(Guid Id, string? Folder);
     private sealed record EditEnvironmentRequest(Guid Id, string? Name, Guid? GroupId, string? Mode, string? Model, string? Endpoint, string? ApiKey);
     private sealed record SessionDetailRequest(Guid Id, string? SessionId, bool Archived);
@@ -942,5 +931,4 @@ internal sealed class ManagerActions(
     private sealed record ToolContentRequest(Guid Id, string? Kind, string? ItemId, string? Value);
     private sealed record SaveFileRequest(Guid Id, string? Value);
     private sealed record FormatRequest(Guid Id, string? Format);
-    private sealed record SetKeyRequest(Guid Id, string? Key);
 }

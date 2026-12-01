@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace SnowMira;
 
 internal static class ProfileInspector
 {
+    private const int MaxCachedFiles = 2048;
+    private static readonly ConcurrentDictionary<string, CachedFileSummary> SummaryCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static object ReadStorage(Profile profile)
     {
         profile.RequireRoot();
@@ -38,40 +42,32 @@ internal static class ProfileInspector
     public static object ReadSessions(Profile profile)
     {
         profile.RequireRoot();
-        var index = ReadSessionIndex(profile.Home);
         var byId = new Dictionary<string, SessionRow>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (file, archived) in EnumerateSessionFiles(profile.Home))
+        foreach (var item in EnumerateResolvedSessions(profile.Home))
         {
-            var meta = ReadSessionMeta(file);
-            var info = new FileInfo(file);
-            var id = meta.Id ?? ExtractIdFromFileName(info.Name);
-            var isIndexed = index.TryGetValue(id, out var indexed);
-
-            // Subagent/exec rollouts belong to their parent session; skip standalone unindexed ones.
-            if (!isIndexed && meta.Source is "subagent" or "exec")
+            if (item.IsSkippedSubagent)
             {
-                if (byId.TryGetValue(id, out var existing))
-                    byId[id] = existing with { Bytes = existing.Bytes + info.Length };
+                if (byId.TryGetValue(item.Id, out var existing))
+                    byId[item.Id] = existing with { Bytes = existing.Bytes + item.Bytes };
                 continue;
             }
 
-            var title = indexed.Title ?? meta.FallbackTitle ?? id;
-            var updatedAt = indexed.UpdatedAt ?? meta.Timestamp ?? info.LastWriteTimeUtc;
-
-            if (byId.TryGetValue(id, out var current))
+            if (byId.TryGetValue(item.Id, out var current))
             {
-                byId[id] = current with
+                byId[item.Id] = current with
                 {
-                    UpdatedAt = updatedAt > current.UpdatedAt ? updatedAt : current.UpdatedAt,
-                    Cwd = current.Cwd ?? meta.Cwd,
-                    Archived = current.Archived && archived,
-                    Bytes = current.Bytes + info.Length
+                    UpdatedAt = item.UpdatedAt > current.UpdatedAt ? item.UpdatedAt : current.UpdatedAt,
+                    Cwd = current.Cwd ?? item.Summary.Cwd,
+                    Archived = current.Archived && item.Archived,
+                    Bytes = current.Bytes + item.Bytes
                 };
             }
             else
             {
-                byId[id] = new SessionRow(id, title, updatedAt, meta.Cwd, meta.Provider, meta.Source, archived, info.Length);
+                byId[item.Id] = new SessionRow(
+                    item.Id, item.Title, item.UpdatedAt, item.Summary.Cwd,
+                    item.Summary.Provider, item.Summary.Source, item.Archived, item.Bytes);
             }
         }
 
@@ -90,24 +86,23 @@ internal static class ProfileInspector
     public static object ReadBilling(Profile profile)
     {
         profile.RequireRoot();
-        var index = ReadSessionIndex(profile.Home);
         long totalInput = 0, totalCached = 0, totalOutput = 0, totalReasoning = 0, totalTokens = 0;
         double totalCostUsd = 0, inputCostUsd = 0, cachedCostUsd = 0, outputCostUsd = 0;
         var byId = new Dictionary<string, BillingSessionRow>(StringComparer.OrdinalIgnoreCase);
         RateLimitSnapshot? latestRateLimit = null;
         DateTimeOffset latestRateLimitTime = DateTimeOffset.MinValue;
 
-        foreach (var (file, archived) in EnumerateSessionFiles(profile.Home))
+        foreach (var item in EnumerateResolvedSessions(profile.Home))
         {
-            var usage = ReadSessionUsage(file);
-            if (usage.RateLimit is { } rl && usage.RateLimitTime > latestRateLimitTime)
+            var summary = item.Summary;
+            if (summary.RateLimit is { } rl && summary.RateLimitTime > latestRateLimitTime)
             {
-                latestRateLimitTime = usage.RateLimitTime;
+                latestRateLimitTime = summary.RateLimitTime;
                 latestRateLimit = rl;
             }
-            if (usage.Total is not { } u) continue;
+            if (summary.Total is not { } u) continue;
 
-            var model = usage.Model;
+            var model = summary.Model;
             var cost = CalculateCost(model, u);
             totalInput += u.InputTokens;
             totalCached += u.CachedInputTokens;
@@ -119,28 +114,23 @@ internal static class ProfileInspector
             cachedCostUsd += cost.CachedUsd;
             outputCostUsd += cost.OutputUsd;
 
-            var info = new FileInfo(file);
-            var id = usage.SessionId ?? ExtractIdFromFileName(info.Name);
-            var isIndexed = index.TryGetValue(id, out var indexed);
-            if (!isIndexed && usage.Source is "subagent" or "exec")
+            if (item.IsSkippedSubagent)
             {
-                if (byId.TryGetValue(id, out var parent))
-                    byId[id] = MergeBillingRow(parent, u, cost, model, indexed.UpdatedAt ?? usage.Timestamp ?? info.LastWriteTimeUtc, archived);
+                if (byId.TryGetValue(item.Id, out var parent))
+                    byId[item.Id] = MergeBillingRow(parent, u, cost, model, item.UpdatedAt, item.Archived);
                 continue;
             }
 
-            var title = indexed.Title ?? usage.FallbackTitle ?? id;
-            var updatedAt = indexed.UpdatedAt ?? usage.Timestamp ?? info.LastWriteTimeUtc;
-            if (byId.TryGetValue(id, out var current))
+            if (byId.TryGetValue(item.Id, out var current))
             {
-                byId[id] = MergeBillingRow(current, u, cost, model, updatedAt, archived);
+                byId[item.Id] = MergeBillingRow(current, u, cost, model, item.UpdatedAt, item.Archived);
             }
             else
             {
-                byId[id] = new BillingSessionRow(
-                    id, title, updatedAt, model,
+                byId[item.Id] = new BillingSessionRow(
+                    item.Id, item.Title, item.UpdatedAt, model,
                     u.InputTokens, u.CachedInputTokens, u.OutputTokens, u.ReasoningOutputTokens, u.TotalTokens,
-                    cost.TotalUsd, cost.InputUsd, cost.CachedUsd, cost.OutputUsd, archived);
+                    cost.TotalUsd, cost.InputUsd, cost.CachedUsd, cost.OutputUsd, item.Archived);
             }
         }
 
@@ -163,6 +153,22 @@ internal static class ProfileInspector
             rateLimit = latestRateLimit,
             sessions
         };
+    }
+
+    private static IEnumerable<ResolvedSessionFile> EnumerateResolvedSessions(string home)
+    {
+        var index = ReadSessionIndex(home);
+        foreach (var (file, archived) in EnumerateSessionFiles(home))
+        {
+            var info = new FileInfo(file);
+            var summary = GetOrReadFileSummary(info);
+            var id = summary.SessionId ?? ExtractIdFromFileName(info.Name);
+            var isIndexed = index.TryGetValue(id, out var indexed);
+            var isSkippedSubagent = !isIndexed && summary.Source is "subagent" or "exec";
+            var title = indexed.Title ?? summary.FallbackTitle ?? id;
+            var updatedAt = indexed.UpdatedAt ?? summary.Timestamp ?? info.LastWriteTimeUtc;
+            yield return new ResolvedSessionFile(id, title, updatedAt, archived, info.Length, isSkippedSubagent, summary);
+        }
     }
 
     private static BillingSessionRow MergeBillingRow(
@@ -245,11 +251,7 @@ internal static class ProfileInspector
                         if (string.IsNullOrWhiteSpace(text) || (role == "user" && IsInjectedContext(text))) continue;
                         var clean = text.Trim();
                         if (role == "user" && fallbackTitle is null)
-                        {
-                            var firstLine = clean.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
-                            if (!string.IsNullOrEmpty(firstLine))
-                                fallbackTitle = firstLine.Length > 60 ? firstLine[..60] + "…" : firstLine;
-                        }
+                            fallbackTitle = FirstLineTitle(clean);
                         messages.Add(new SessionMessage(role, clean, null, msgTime));
                     }
                     else if (itemType is "custom_tool_call" or "function_call")
@@ -329,47 +331,25 @@ internal static class ProfileInspector
         return map;
     }
 
-    private static SessionMeta ReadSessionMeta(string path)
+    private static SessionFileSummary GetOrReadFileSummary(FileInfo info)
     {
-        string? id = null, cwd = null, provider = null, source = null, fallbackTitle = null;
-        DateTimeOffset? ts = null;
-        try
-        {
-            using var reader = OpenReadShared(path);
-            for (int i = 0; i < 60 && reader.ReadLine() is { } line; i++)
-            {
-                if (id is null && line.Contains("\"session_meta\"", StringComparison.Ordinal))
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    var root = doc.RootElement;
-                    if (GetString(root, "type") == "session_meta" && TryGetObject(root, "payload", out var payload))
-                    {
-                        id = GetString(payload, "id") ?? GetString(payload, "session_id");
-                        ts = DateTimeOffset.TryParse(GetString(payload, "timestamp"), out var dt) ? dt : null;
-                        cwd = GetString(payload, "cwd");
-                        provider = GetString(payload, "model_provider");
-                        source = GetString(payload, "source");
-                    }
-                    continue;
-                }
-                if (fallbackTitle is null && line.Contains("\"response_item\"", StringComparison.Ordinal) && line.Contains("\"user\"", StringComparison.Ordinal))
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    fallbackTitle = TryExtractFallbackTitle(doc.RootElement);
-                    if (fallbackTitle is not null) break;
-                }
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        return new SessionMeta(id, ts, cwd, provider, source, fallbackTitle);
+        var fullPath = info.FullName;
+        var length = info.Length;
+        var lastWrite = info.LastWriteTimeUtc;
+
+        if (SummaryCache.TryGetValue(fullPath, out var cached) && cached.Length == length && cached.LastWriteUtc == lastWrite)
+            return cached.Summary;
+
+        var summary = ReadFileSummary(fullPath);
+        if (SummaryCache.Count >= MaxCachedFiles)
+            SummaryCache.Clear();
+        SummaryCache[fullPath] = new CachedFileSummary(length, lastWrite, summary);
+        return summary;
     }
 
-    private static SessionUsageResult ReadSessionUsage(string path)
+    private static SessionFileSummary ReadFileSummary(string path)
     {
-        string? sessionId = null;
-        string? model = null;
-        string? source = null;
-        string? fallbackTitle = null;
+        string? sessionId = null, cwd = null, provider = null, source = null, model = null, fallbackTitle = null;
         DateTimeOffset? timestamp = null;
         TokenUsage? lastUsage = null;
         RateLimitSnapshot? rateLimit = null;
@@ -382,83 +362,80 @@ internal static class ProfileInspector
             while (reader.ReadLine() is { } line)
             {
                 lineIndex++;
-                if (lineIndex <= 8 && line.Contains("\"session_meta\"", StringComparison.Ordinal))
+                if (sessionId is null && lineIndex <= 8 && line.Contains("\"session_meta\"", StringComparison.Ordinal))
                 {
-                    try
+                    using var doc = TryParseJson(line);
+                    if (doc is not null && GetString(doc.RootElement, "type") == "session_meta"
+                        && TryGetObject(doc.RootElement, "payload", out var payload))
                     {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        if (GetString(root, "type") == "session_meta" && TryGetObject(root, "payload", out var payload))
-                        {
-                            sessionId ??= GetString(payload, "id") ?? GetString(payload, "session_id");
-                            source ??= GetString(payload, "source");
-                            if (timestamp is null && DateTimeOffset.TryParse(GetString(payload, "timestamp"), out var dt))
-                                timestamp = dt;
-                        }
+                        sessionId = GetString(payload, "id") ?? GetString(payload, "session_id");
+                        if (DateTimeOffset.TryParse(GetString(payload, "timestamp"), out var dt))
+                            timestamp = dt;
+                        cwd = GetString(payload, "cwd");
+                        provider = GetString(payload, "model_provider");
+                        source = GetString(payload, "source");
                     }
-                    catch (JsonException) { }
                     continue;
                 }
 
                 if (fallbackTitle is null && lineIndex <= 60 && line.Contains("\"response_item\"", StringComparison.Ordinal) && line.Contains("\"user\"", StringComparison.Ordinal))
                 {
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        fallbackTitle = TryExtractFallbackTitle(doc.RootElement);
-                    }
-                    catch (JsonException) { }
+                    using var doc = TryParseJson(line);
+                    if (doc is not null) fallbackTitle = TryExtractFallbackTitle(doc.RootElement);
                     continue;
                 }
 
                 if (line.Contains("\"thread_settings_applied\"", StringComparison.Ordinal) || line.Contains("\"turn_context\"", StringComparison.Ordinal))
                 {
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        if (TryGetObject(root, "payload", out var payload))
-                            model = ExtractModel(GetString(root, "type"), payload) ?? model;
-                    }
-                    catch (JsonException) { }
+                    using var doc = TryParseJson(line);
+                    if (doc is not null && TryGetObject(doc.RootElement, "payload", out var payload))
+                        model = ExtractModel(GetString(doc.RootElement, "type"), payload) ?? model;
                     continue;
                 }
 
                 if (!line.Contains("\"token_count\"", StringComparison.Ordinal)) continue;
-                try
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    var root = doc.RootElement;
-                    if (GetString(root, "type") != "event_msg" || !TryGetObject(root, "payload", out var payload)) continue;
-                    if (GetString(payload, "type") != "token_count") continue;
+                using var tokenDoc = TryParseJson(line);
+                if (tokenDoc is null) continue;
+                var root = tokenDoc.RootElement;
+                if (GetString(root, "type") != "event_msg" || !TryGetObject(root, "payload", out var tokenPayload)) continue;
+                if (GetString(tokenPayload, "type") != "token_count") continue;
 
-                    if (TryGetObject(payload, "info", out var info) && TryGetObject(info, "total_token_usage", out var total))
-                        lastUsage = ReadTokenUsage(total);
+                if (TryGetObject(tokenPayload, "info", out var info) && TryGetObject(info, "total_token_usage", out var total))
+                    lastUsage = ReadTokenUsage(total);
 
-                    if (TryGetObject(payload, "rate_limits", out var rl))
-                    {
-                        DateTimeOffset eventTime = DateTimeOffset.TryParse(GetString(root, "timestamp"), out var ts) ? ts : DateTimeOffset.UtcNow;
-                        if (eventTime >= rateLimitTime)
-                        {
-                            double? usedPercent = TryGetObject(rl, "primary", out var primary)
-                                && primary.TryGetProperty("used_percent", out var pct) && pct.TryGetDouble(out var p) ? p : null;
-                            long? resetsAt = TryGetObject(rl, "primary", out var pr)
-                                && pr.TryGetProperty("resets_at", out var ra) && ra.TryGetInt64(out var r) ? r : null;
-                            string? balance = TryGetObject(rl, "credits", out var credits) ? GetString(credits, "balance") : null;
-                            if (usedPercent is not null || GetString(rl, "plan_type") is not null)
-                            {
-                                rateLimitTime = eventTime;
-                                rateLimit = new RateLimitSnapshot(GetString(rl, "plan_type"), usedPercent, resetsAt, balance);
-                            }
-                        }
-                    }
-                }
-                catch (JsonException) { }
+                if (TryGetObject(tokenPayload, "rate_limits", out var rl))
+                    TryUpdateRateLimit(root, rl, ref rateLimit, ref rateLimitTime);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
 
-        return new SessionUsageResult(sessionId, model, source, fallbackTitle, timestamp, lastUsage, rateLimit, rateLimitTime);
+        return new SessionFileSummary(sessionId, timestamp, cwd, provider, source, fallbackTitle, model, lastUsage, rateLimit, rateLimitTime);
+    }
+
+    private static JsonDocument? TryParseJson(string line)
+    {
+        try { return JsonDocument.Parse(line); }
+        catch (JsonException) { return null; }
+    }
+
+    private static void TryUpdateRateLimit(JsonElement root, JsonElement rl, ref RateLimitSnapshot? rateLimit, ref DateTimeOffset rateLimitTime)
+    {
+        var eventTime = DateTimeOffset.TryParse(GetString(root, "timestamp"), out var ts) ? ts : DateTimeOffset.UtcNow;
+        if (eventTime < rateLimitTime) return;
+
+        double? usedPercent = null;
+        long? resetsAt = null;
+        if (TryGetObject(rl, "primary", out var primary))
+        {
+            if (primary.TryGetProperty("used_percent", out var pct) && pct.TryGetDouble(out var p)) usedPercent = p;
+            if (primary.TryGetProperty("resets_at", out var ra) && ra.TryGetInt64(out var r)) resetsAt = r;
+        }
+        var planType = GetString(rl, "plan_type");
+        if (usedPercent is null && planType is null) return;
+
+        var balance = TryGetObject(rl, "credits", out var credits) ? GetString(credits, "balance") : null;
+        rateLimitTime = eventTime;
+        rateLimit = new RateLimitSnapshot(planType, usedPercent, resetsAt, balance);
     }
 
     private static string? ExtractModel(string? type, JsonElement payload) =>
@@ -473,6 +450,11 @@ internal static class ProfileInspector
         if (GetString(payload, "type") != "message" || GetString(payload, "role") != "user") return null;
         var text = ExtractMessageText(payload).Trim();
         if (string.IsNullOrEmpty(text) || IsInjectedContext(text)) return null;
+        return FirstLineTitle(text);
+    }
+
+    private static string? FirstLineTitle(string text)
+    {
         var firstLine = text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
         if (string.IsNullOrEmpty(firstLine)) return null;
         return firstLine.Length > 60 ? firstLine[..60] + "…" : firstLine;
@@ -606,9 +588,10 @@ internal static class ProfileInspector
 
     private readonly record struct ModelPrice(double Input, double Cached, double Output);
     private readonly record struct CostBreakdown(double InputUsd, double CachedUsd, double OutputUsd, double TotalUsd);
-    private readonly record struct SessionMeta(string? Id, DateTimeOffset? Timestamp, string? Cwd, string? Provider, string? Source, string? FallbackTitle);
     private readonly record struct TokenUsage(long InputTokens, long CachedInputTokens, long OutputTokens, long ReasoningOutputTokens, long TotalTokens);
-    private readonly record struct SessionUsageResult(string? SessionId, string? Model, string? Source, string? FallbackTitle, DateTimeOffset? Timestamp, TokenUsage? Total, RateLimitSnapshot? RateLimit, DateTimeOffset RateLimitTime);
+    private readonly record struct SessionFileSummary(string? SessionId, DateTimeOffset? Timestamp, string? Cwd, string? Provider, string? Source, string? FallbackTitle, string? Model, TokenUsage? Total, RateLimitSnapshot? RateLimit, DateTimeOffset RateLimitTime);
+    private sealed record CachedFileSummary(long Length, DateTime LastWriteUtc, SessionFileSummary Summary);
+    private readonly record struct ResolvedSessionFile(string Id, string Title, DateTimeOffset UpdatedAt, bool Archived, long Bytes, bool IsSkippedSubagent, SessionFileSummary Summary);
     private sealed record RateLimitSnapshot(string? PlanType, double? UsedPercent, long? ResetsAt, string? CreditsBalance);
     private sealed record SessionRow(string Id, string Title, DateTimeOffset UpdatedAt, string? Cwd, string? Provider, string? Source, bool Archived, long Bytes);
     private sealed record SessionMessage(string Role, string Text, string? ToolName, string? Timestamp);

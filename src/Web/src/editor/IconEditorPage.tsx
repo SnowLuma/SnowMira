@@ -28,6 +28,7 @@ interface TransformState {
 
 const OUTPUT_SIZES: OutputSize[] = [32, 64, 128, 256];
 const CANVAS_BOX = 260;
+const wrapRotation = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
 function initialZoom(w: number, h: number) {
   if (!w || !h) return 1;
@@ -296,13 +297,7 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
               </button>
             </div>
           </div>
-          {loadError ? (
-            <p className="form-error" role="alert">{loadError}</p>
-          ) : (
-            <p className="muted icon-editor-hint">
-              原图尺寸 {sourceWidth} × {sourceHeight}，不符合 32/64/128/256 正方形标准，可在此裁剪并选择圆形或方形输出。
-            </p>
-          )}
+          {loadError && <p className="form-error" role="alert">{loadError}</p>}
         </header>
 
         <div className="form-scroll">
@@ -423,14 +418,14 @@ export function IconEditorPage({ sourceUrl, sourceWidth, sourceHeight, backLabel
                     <button
                       type="button"
                       className="button"
-                      onClick={() => setState((s) => ({ ...s, rotation: ((s.rotation - 90 + 180) % 360) - 180 }))}
+                      onClick={() => setState((s) => ({ ...s, rotation: wrapRotation(s.rotation - 90) }))}
                     >
                       -90°
                     </button>
                     <button
                       type="button"
                       className="button"
-                      onClick={() => setState((s) => ({ ...s, rotation: ((s.rotation + 90 + 180) % 360) - 180 }))}
+                      onClick={() => setState((s) => ({ ...s, rotation: wrapRotation(s.rotation + 90) }))}
                     >
                       +90°
                     </button>

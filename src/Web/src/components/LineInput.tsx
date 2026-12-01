@@ -1,7 +1,6 @@
 import type { InputHTMLAttributes, Ref, TextareaHTMLAttributes } from 'react';
+import { cx } from '../model';
 import './LineInput.css';
-
-const cx = (...names: Array<string | false | undefined>) => names.filter(Boolean).join(' ');
 
 export function LineInput({
   className,

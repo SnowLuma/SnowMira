@@ -2,8 +2,7 @@
 #include "TopBarTag.h"
 #include "WindowIcon.h"
 #include "NativeTray.h"
-#include <objidl.h>
-#include <gdiplus.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <string>
 
@@ -15,7 +14,6 @@ HMODULE selfModule;
 HANDLE workerThread;
 HWND sink, mainWindow;
 UINT taskbarCreated;
-ULONG_PTR graphicsToken;
 HWINEVENTHOOK objectHook;
 HICON smallIcon, largeIcon;
 bool trayAdded, labelsEnabled;
@@ -175,36 +173,32 @@ void Cleanup() {
     if (largeIcon) DestroyIcon(largeIcon);
     if (sink) DestroyWindow(sink);
     UnregisterClassW(SinkClass, selfModule);
-    if (graphicsToken) Gdiplus::GdiplusShutdown(graphicsToken);
 }
 
 DWORD WINAPI ShellThread(LPVOID) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 0;
-    Gdiplus::GdiplusStartupInput input;
-    if (Gdiplus::GdiplusStartup(&graphicsToken, &input, nullptr) == Gdiplus::Ok) {
-        WNDCLASSW cls{};
-        cls.lpfnWndProc = SinkProc;
-        cls.hInstance = selfModule;
-        cls.lpszClassName = SinkClass;
-        if (RegisterClassW(&cls)) {
-            taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-            std::wstring title = L"SnowMira.Shell." + profileId;
-            sink = CreateWindowExW(WS_EX_TOOLWINDOW, SinkClass, title.c_str(), WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, selfModule, nullptr);
-            if (sink) {
-                NativeTray::replacement.store(sink);
-                DWORD pid = GetCurrentProcessId();
-                objectHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, nullptr, OnWindow, pid, 0, WINEVENT_OUTOFCONTEXT);
-                Configure(profileName, iconPath, labelsEnabled);
-                auto readyName = L"Local\\SnowMira.Ready." + profileId;
-                if (HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyName.c_str())) {
-                    SetEvent(ready);
-                    CloseHandle(ready);
-                }
-                MSG msg;
-                while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
+    WNDCLASSW cls{};
+    cls.lpfnWndProc = SinkProc;
+    cls.hInstance = selfModule;
+    cls.lpszClassName = SinkClass;
+    if (RegisterClassW(&cls)) {
+        taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+        std::wstring title = L"SnowMira.Shell." + profileId;
+        sink = CreateWindowExW(WS_EX_TOOLWINDOW, SinkClass, title.c_str(), WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, selfModule, nullptr);
+        if (sink) {
+            NativeTray::replacement.store(sink);
+            DWORD pid = GetCurrentProcessId();
+            objectHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, nullptr, OnWindow, pid, 0, WINEVENT_OUTOFCONTEXT);
+            Configure(profileName, iconPath, labelsEnabled);
+            auto readyName = L"Local\\SnowMira.Ready." + profileId;
+            if (HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyName.c_str())) {
+                SetEvent(ready);
+                CloseHandle(ready);
+            }
+            MSG msg;
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
         }
     }
@@ -227,13 +221,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         NativeTray::Install();
         workerThread = CreateThread(nullptr, 0, ShellThread, nullptr, 0, nullptr);
     } else if (reason == DLL_PROCESS_DETACH) {
-        if (!reserved && sink) {
-            PostMessageW(sink, WM_QUIT, 0, 0);
-            if (workerThread) WaitForSingleObject(workerThread, 1000);
-        } else if (trayAdded) {
-            auto data = TrayData();
-            Shell_NotifyIconW(NIM_DELETE, &data);
-        }
+        if (!reserved && sink) PostMessageW(sink, WM_QUIT, 0, 0);
         if (workerThread) CloseHandle(workerThread);
     }
     return TRUE;

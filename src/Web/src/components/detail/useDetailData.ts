@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { send } from '../../bridge';
 import type { BillingData, DetailTab, SessionDetailData, SessionItem, SessionsData, StorageData, ToolsData } from './types';
 
@@ -15,6 +15,7 @@ interface ProfileCache {
 const CacheTtlMs = 30_000;
 const profileCache = new Map<string, ProfileCache>();
 const sessionDetailCache = new Map<string, SessionDetailData>();
+const inflightRequests = new Map<string, Promise<unknown>>();
 
 interface State {
   storage: StorageData | null;
@@ -100,7 +101,12 @@ export function useDetailData(profileId: string, exists: boolean, tab: DetailTab
     };
   });
 
+  const activeProfileRef = useRef(profileId);
+  activeProfileRef.current = profileId;
+  const sessionEpochRef = useRef(0);
+
   useEffect(() => {
+    sessionEpochRef.current++;
     dispatch({ type: 'reset', cached: profileCache.get(profileId) });
   }, [profileId]);
 
@@ -111,13 +117,23 @@ export function useDetailData(profileId: string, exists: boolean, tab: DetailTab
     if (!force && cache[key] && age < CacheTtlMs) return;
 
     if (!silent && !cache[key]) dispatch({ type: 'load_start', key });
+    const reqKey = `${profileId}:${key}`;
+    let request = !force ? inflightRequests.get(reqKey) : undefined;
+    if (!request) {
+      request = send(actionNames[key], { id: profileId }).finally(() => {
+        if (inflightRequests.get(reqKey) === request) inflightRequests.delete(reqKey);
+      });
+      inflightRequests.set(reqKey, request);
+    }
     try {
-      const data = await send(actionNames[key], { id: profileId });
+      const data = await request;
       cache[key] = data as never;
       cache.fetchedAt[key] = Date.now();
-      dispatch({ type: 'load_success', key, data });
+      if (activeProfileRef.current === profileId)
+        dispatch({ type: 'load_success', key, data });
     } catch (e) {
-      if (!silent) dispatch({ type: 'load_error', error: (e as Error).message });
+      if (!silent && activeProfileRef.current === profileId)
+        dispatch({ type: 'load_error', error: (e as Error).message });
     }
   }
 
@@ -135,6 +151,8 @@ export function useDetailData(profileId: string, exists: boolean, tab: DetailTab
   }, [profileId, exists, tab]);
 
   async function openSession(item: SessionItem) {
+    const epoch = ++sessionEpochRef.current;
+    const isCurrent = () => activeProfileRef.current === profileId && sessionEpochRef.current === epoch;
     const cacheKey = `${profileId}:${item.id}`;
     const cached = sessionDetailCache.get(cacheKey);
     dispatch({ type: 'session_start', cached });
@@ -145,16 +163,33 @@ export function useDetailData(profileId: string, exists: boolean, tab: DetailTab
         archived: item.archived
       });
       sessionDetailCache.set(cacheKey, data);
+      if (!isCurrent()) return;
       dispatch({ type: 'session_success', data });
     } catch (e) {
-      if (!cached) dispatch({ type: 'load_error', error: (e as Error).message });
+      if (cached || !isCurrent()) return;
+      dispatch({ type: 'load_error', error: (e as Error).message });
+    }
+  }
+
+  function invalidate(targetId?: string, ...keys: ResourceKey[]) {
+    for (const id of targetId ? [profileId, targetId] : [profileId]) {
+      const entry = profileCache.get(id);
+      if (!entry) continue;
+      for (const k of keys) {
+        delete entry[k];
+        delete entry.fetchedAt[k];
+      }
     }
   }
 
   return {
     ...state,
     refresh: (key: ResourceKey) => void fetchResource(key, true, false),
+    invalidate,
     openSession: (item: SessionItem) => void openSession(item),
-    closeSession: () => dispatch({ type: 'session_close' })
+    closeSession: () => {
+      sessionEpochRef.current++;
+      dispatch({ type: 'session_close' });
+    }
   };
 }

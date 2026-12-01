@@ -40,9 +40,10 @@ export function AccessTab({ profile: p, groups, busy, hidden, saveEnvironment }:
     <section className="access-panel" role="tabpanel" id="panel-access" aria-labelledby="tab-access" hidden={hidden}>
       <form
         className="access-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          void saveEnvironment({ ...access, groupId: access.groupId || null }).then(() => setField('apiKey', ''));
+          if (await saveEnvironment({ ...access, groupId: access.groupId || null }) !== undefined)
+            setField('apiKey', '');
         }}
       >
         <dl className="profile-fields access-fields">

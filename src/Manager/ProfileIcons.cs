@@ -65,6 +65,7 @@ internal sealed class ProfileIcons
     public void Reset(Profile profile)
     {
         File.Delete(CustomPath(profile));
+        PruneGeneratedIcons(IconDirectory(profile), keepPath: null);
         EnvironmentSettings.Update(profile, settings => settings with { Icon = null });
     }
 
@@ -169,7 +170,11 @@ internal sealed class ProfileIcons
         {
             var bytes = File.ReadAllBytes(custom);
             var path = Path.Combine(directory, $"custom-{Digest(bytes)}.ico");
-            if (!File.Exists(path)) LocalFiles.WriteBytes(path, bytes);
+            if (!File.Exists(path))
+            {
+                LocalFiles.WriteBytes(path, bytes);
+                PruneGeneratedIcons(directory, path);
+            }
             return path;
         }
 
@@ -179,8 +184,25 @@ internal sealed class ProfileIcons
         {
             var color = Colors[profile.Id.ToByteArray()[0] % Colors.Length];
             LocalFiles.WriteBytes(target, Encode(size => RenderInitial(glyph, color, size)));
+            PruneGeneratedIcons(directory, target);
         }
         return target;
+    }
+
+    private static void PruneGeneratedIcons(string directory, string? keepPath)
+    {
+        if (!Directory.Exists(directory)) return;
+        foreach (var file in Directory.EnumerateFiles(directory, "*.ico"))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.StartsWith("custom-", StringComparison.OrdinalIgnoreCase) &&
+                !name.StartsWith("initial-v2-", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (keepPath is not null && string.Equals(file, keepPath, StringComparison.OrdinalIgnoreCase))
+                continue;
+            try { File.Delete(file); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private static string? CustomReference(Profile profile)

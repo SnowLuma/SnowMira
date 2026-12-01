@@ -12,7 +12,7 @@
 .form-error { margin: 9px 0 0; font-size: 12px; line-height: 1.55; color: var(--danger); overflow-wrap: anywhere; }
 .form-scroll { min-height: 0; overflow: auto; scrollbar-width: thin; }
 .form-fields { display: grid; gap: 16px; padding: 22px 2px 36px; }
-.form-fields > label, .form-fields > .key-target, #api-key-page .form-fields > div, #unlink-description { width: min(100%, 960px); }
+.form-fields > label, .form-fields > .key-target, #unlink-description { width: min(100%, 960px); }
 #toml-page .form-fields > label, #env-page .form-fields > label, #edit-tool-page .form-fields > label { width: 100%; }
 .editor-section { display: grid; grid-template-columns: minmax(130px, 24%) minmax(0, 1fr); align-items: baseline; gap: 20px; }
 .editor-section + .editor-section { padding-top: 22px; border-top: 1px solid var(--line); }
@@ -73,12 +73,7 @@
 .form-fields textarea { min-height: 8em; resize: vertical; font: 13px/1.55 var(--mono); }
 .key-target { display: grid; gap: 4px; }
 .key-target strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.key-input { position: relative; }
-.key-input input { padding-right: 54px; font-family: var(--mono); }
-.key-input input::-ms-reveal { display: none; }
-.key-input .text-button { position: absolute; inset: 1px 4px 1px auto; }
 #unlink-description { line-height: 1.65; overflow-wrap: anywhere; }
-.manage-list { max-width: 1080px; }
 .icon-picker-field {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
   min-height: 36px; padding: 3px 0; border-bottom: 1px solid var(--edge);
@@ -102,7 +97,6 @@
 .icon-picker-error { grid-column: 2; margin: 2px 0 0; font-size: 12px; color: var(--danger); }
 .icon-editor-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .icon-editor-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
-.icon-editor-hint { margin: 8px 0 0; font-size: 12px; }
 .icon-editor-workspace { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; gap: 32px; width: min(100%, 1040px); }
 .icon-canvas-col { display: grid; gap: 14px; justify-items: start; }
 .icon-crop-canvas {

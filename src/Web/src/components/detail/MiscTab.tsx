@@ -87,9 +87,9 @@ export function MiscTab({
           <dd>
             <form
               className="template-form"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                void saveBrowserCommand(browserTemplate).then(() => setDraftTemplate(null));
+                if (await saveBrowserCommand(browserTemplate) !== undefined) setDraftTemplate(null);
               }}
             >
               <div className="template-input-row">
@@ -141,7 +141,9 @@ export function MiscTab({
                     type="button"
                     className="button small"
                     disabled={!p.exists || !!busy}
-                    onClick={() => void saveBrowserCommand(null).then(() => setDraftTemplate(null))}
+                    onClick={async () => {
+                      if (await saveBrowserCommand(null) !== undefined) setDraftTemplate(null);
+                    }}
                   >
                     清空
                   </button>
@@ -174,9 +176,9 @@ export function MiscTab({
           <dd>
             <form
               className="template-form"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                void saveInstallationId(installId).then(() => setDraftInstallId(null));
+                if (await saveInstallationId(installId) !== undefined) setDraftInstallId(null);
               }}
             >
               <div className="template-input-row">
@@ -199,7 +201,9 @@ export function MiscTab({
                   type="button"
                   className="button small"
                   disabled={!p.exists || !!busy}
-                  onClick={() => void saveInstallationId(null).then(() => setDraftInstallId(null))}
+                  onClick={async () => {
+                    if (await saveInstallationId(null) !== undefined) setDraftInstallId(null);
+                  }}
                 >
                   随机生成
                 </button>

@@ -10,11 +10,11 @@ export interface CreatePrefill {
   apiKey: string;
 }
 export type Editor = SettingEditor
-  | { kind: 'create'; profile?: Profile; prefill?: CreatePrefill }
+  | { kind: 'create'; prefill?: CreatePrefill }
   | { kind: 'edit-tool'; profile: Profile; toolKind: 'skill' | 'rule' | 'agents'; itemId: string; value: string }
-  | { kind: 'rename' | 'unlink' | 'set-key' | 'import-auth'; profile: Profile };
+  | { kind: 'unlink' | 'import-auth'; profile: Profile };
 
 export interface EditorActions {
   close(): void;
-  saved(message: string, id?: string, checkKey?: boolean): Promise<void>;
+  saved(message: string, id?: string): Promise<void>;
 }

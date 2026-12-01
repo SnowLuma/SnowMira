@@ -1,17 +1,14 @@
 export type ProfileAction =
   | 'start'
   | 'close'
-  | 'connection'
   | 'toml'
   | 'env'
   | 'proxy'
-  | 'set-key'
   | 'import-auth'
   | 'set-icon'
   | 'reset-icon'
   | 'repair-shortcut'
   | 'locate-shortcut'
-  | 'rename'
   | 'unlink';
 
 export type DetailTab = 'overview' | 'access' | 'storage' | 'sessions' | 'billing' | 'tools' | 'network' | 'misc';

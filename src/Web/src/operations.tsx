@@ -2,23 +2,24 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 
 interface Operations {
   busy: string | null;
-  execute<T>(name: string, work: () => Promise<T>, queueSame?: boolean): Promise<T>;
+  execute<T>(name: string, work: () => Promise<T>): Promise<T>;
 }
 
 const Context = createContext<Operations | null>(null);
 
 export function OperationProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const active = useRef<Set<Promise<unknown>>>(new Set());
+  const active = useRef<Map<Promise<unknown>, string>>(new Map());
 
-  async function execute<T>(name: string, work: () => Promise<T>, _queueSame = false): Promise<T> {
+  async function execute<T>(name: string, work: () => Promise<T>): Promise<T> {
     const task = Promise.resolve().then(work);
-    active.current.add(task);
+    active.current.set(task, name);
     setBusy(name);
     try { return await task; }
     finally {
       active.current.delete(task);
-      if (active.current.size === 0) setBusy(null);
+      const next = Array.from(active.current.values()).at(-1) ?? null;
+      setBusy(next);
     }
   }
 

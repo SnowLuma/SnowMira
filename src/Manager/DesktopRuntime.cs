@@ -28,7 +28,6 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons) : I
 
     private async void QueueScan()
     {
-        if (_profiles.Length == 0) return;
         _rescanQueued = true;
         if (_scanning) return;
         _scanning = true;
@@ -40,6 +39,7 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons) : I
                 await RefreshAsync();
             } while (_rescanQueued && !_disposed);
         }
+        catch { }
         finally { _scanning = false; }
     }
 
@@ -129,6 +129,15 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons) : I
         { return Path.Combine(AppContext.BaseDirectory, "favicon.ico"); }
     }
 
+    public void DetachProfiles(IEnumerable<Profile> profiles)
+    {
+        foreach (var profile in profiles)
+        {
+            if (_settingsWatches.Remove(profile.Root, out var watcher))
+                watcher.Dispose();
+        }
+    }
+
     private void SyncWatchers(IEnumerable<int> activePids)
     {
         var active = activePids.ToHashSet();
@@ -148,15 +157,10 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons) : I
                 process.EnableRaisingEvents = true;
                 _watched[pid] = process;
             }
-            catch (ArgumentException)
+            catch (Exception e) when (e is ArgumentException or Win32Exception or InvalidOperationException)
             {
                 process?.Dispose();
-                Post(QueueScan);
-            }
-            catch (Exception e) when (e is Win32Exception or InvalidOperationException)
-            {
-                process?.Dispose();
-                throw;
+                if (e is ArgumentException) Post(QueueScan);
             }
         }
     }
@@ -180,11 +184,18 @@ internal sealed class DesktopRuntime(Control dispatcher, ProfileIcons icons) : I
             watcher.Error += (_, _) => Post(() =>
             {
                 if (_settingsWatches.Remove(root, out var failed)) failed.Dispose();
-                Publish(Status.Pids, "环境文件监听已中断，请刷新列表。");
+                if (Directory.Exists(root))
+                    Publish(Status.Pids, "环境文件监听已中断，请刷新列表。");
             });
-            try { watcher.EnableRaisingEvents = true; }
-            catch { watcher.Dispose(); throw; }
-            _settingsWatches.Add(root, watcher);
+            try
+            {
+                watcher.EnableRaisingEvents = true;
+                _settingsWatches.Add(root, watcher);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                watcher.Dispose();
+            }
         }
     }
 

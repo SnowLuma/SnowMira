@@ -208,6 +208,8 @@ function TransparencySlider({ saved, disabled, commit }: {
 }) {
   const input = useRef<HTMLInputElement>(null);
   const gesture = useRef(0);
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
   const [draft, setDraft] = useState<number | null>(null);
   const percent = draft ?? saved;
   useEffect(() => {
@@ -215,7 +217,7 @@ function TransparencySlider({ saved, disabled, commit }: {
     // Native change fires once per committed gesture. Input events only preview the material.
     const finish = async () => {
       const current = ++gesture.current;
-      await commit(range.valueAsNumber);
+      await commitRef.current(range.valueAsNumber);
       if (gesture.current === current) {
         setDraft(null);
         document.documentElement.style.removeProperty('--preview-transparency');
@@ -223,7 +225,7 @@ function TransparencySlider({ saved, disabled, commit }: {
     };
     range.addEventListener('change', finish);
     return () => range.removeEventListener('change', finish);
-  }, [commit]);
+  }, []);
   return <label className="preference-row transparency-row">
     <span>背景透明度</span>
     <span className="range-control">

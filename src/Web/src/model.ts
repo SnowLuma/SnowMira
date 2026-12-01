@@ -1,3 +1,5 @@
+export const cx = (...names: Array<string | false | undefined>) => names.filter(Boolean).join(' ');
+
 export interface Group { id: string; name: string }
 export interface Profile extends Group {
   root: string; groupId: string | null; customIcon: boolean; shortcutEnabled: boolean; shortcutError: string | null;

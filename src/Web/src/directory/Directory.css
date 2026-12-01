@@ -57,8 +57,7 @@
 .run,
 .dock,
 .dock > div,
-.ghost,
-.manage-group {
+.ghost {
   display: flex;
   align-items: center;
 }
@@ -94,8 +93,7 @@
 }
 .actions button,
 .actions a,
-.tools button,
-.manage-group button {
+.tools button {
   display: inline-flex;
   align-items: center;
   padding: 5px 10px;
@@ -623,34 +621,7 @@
   font-size: 13px;
   color: var(--muted);
 }
-.manage-group {
-  position: relative;
-  gap: 6px;
-  min-height: 36px;
-  border-bottom: 1px solid var(--line);
-}
-.manage-group i {
-  width: 7px;
-  height: 7px;
-}
-.manage-group strong,
-.manage-group > span:not(.grip) {
-  flex: 1;
-}
-.manage-group button {
-  padding: 3px 6px;
-  background: transparent;
-  color: var(--text);
-  border: 0;
-  border-radius: 3px;
-}
-.manage-group button:hover {
-  background: var(--hover);
-}
 
-.run.problem i {
-  background: var(--warn);
-}
 .entry code,
 .nav-group button {
   overflow: hidden;
@@ -661,10 +632,7 @@
 }
 
 .directory-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.side-top span { margin-right: auto; }
-.side-top .manage-link { width: auto; font-size: 11px; font-weight: 400; }
 .select-column { display: flex; align-items: center; gap: 7px; }
 .select-column input { width: 13px; height: 13px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
-.run.idle i { display: none; }
 .run.idle { color: #526974; }
 @media (pointer: coarse) { .entry .checkbox { opacity: 1; } }

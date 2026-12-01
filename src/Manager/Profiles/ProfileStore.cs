@@ -68,12 +68,17 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
 
     public Profile Create(string name, string root, string mode, string? model, string? endpoint,
         Guid? groupId, string? apiKey = null, bool createShortcut = true, bool labels = true, string? executable = null,
-        bool applySystemProxy = true)
+        bool applySystemProxy = true, bool requireApiKey = true)
     {
         name = ValidateName(name);
         var config = ProfileConfig.SetConnection("", mode, model, endpoint);
         if (string.Equals(mode, "api-key", StringComparison.OrdinalIgnoreCase))
-            apiKey = LocalFiles.RequireText(apiKey ?? "", 8192, "请输入有效的 API 密钥。");
+        {
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                apiKey = LocalFiles.RequireText(apiKey, 8192, "请输入有效的 API 密钥。");
+            else if (requireApiKey)
+                throw new UserError("请输入有效的 API 密钥。");
+        }
 
         root = NormalizeDirectory(root);
         if (Path.GetDirectoryName(root) is null)
@@ -144,35 +149,43 @@ internal sealed class ProfileStore(string directory, DesktopShortcuts shortcuts)
 
     public void UpdateEnvironment(Guid id, string name, Guid? groupId, string mode, string? model, string? endpoint, string? apiKey)
     {
-        var profile = Find(id);
-        profile.RequireRoot();
         var catalog = Read();
+        var index = catalog.Profiles.FindIndex(p => p.Id == id);
+        if (index < 0) throw new UserError("找不到这套环境，请刷新列表。");
+        var profile = catalog.Profiles[index];
+        profile.RequireRoot();
+        var nextName = ValidateName(name);
         if (groupId is not null && !catalog.Groups.Exists(g => g.Id == groupId))
             throw new UserError("找不到这个分组，请刷新列表。");
 
-        var original = LocalFiles.ReadText(profile.ConfigPath);
-        var updated = ProfileConfig.SetConnection(original, mode, model, endpoint);
-        LocalFiles.WriteText(profile.ConfigPath, updated);
-        if (string.Equals(mode, "api-key", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(apiKey))
-            ProfileConfig.SaveApiKey(profile, apiKey);
+        string? updatedConfig = null;
+        string? validatedKey = null;
+        if (mode != "external")
+        {
+            updatedConfig = ProfileConfig.SetConnection(LocalFiles.ReadText(profile.ConfigPath), mode, model, endpoint);
+            if (string.Equals(mode, "api-key", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(apiKey))
+                validatedKey = LocalFiles.RequireText(apiKey, 8192, "请输入有效的 API 密钥。");
+        }
+
+        RenameProfile(profile, nextName);
+        if (updatedConfig is not null)
+        {
+            LocalFiles.WriteText(profile.ConfigPath, updatedConfig);
+            if (validatedKey is not null)
+                ProfileConfig.SaveApiKey(profile, validatedKey);
+        }
 
         if (profile.GroupId != groupId)
         {
-            var index = catalog.Profiles.FindIndex(p => p.Id == id);
-            if (index >= 0)
-            {
-                catalog.Profiles[index] = catalog.Profiles[index] with { GroupId = groupId };
-                Save(catalog);
-            }
+            catalog.Profiles[index] = profile with { GroupId = groupId };
+            Save(catalog);
         }
-        Rename(id, name);
     }
 
-    public void Rename(Guid id, string name)
+    private void RenameProfile(Profile previous, string nextName)
     {
-        var previous = Find(id);
-        var renamed = previous with { Name = ValidateName(name) };
-        if (renamed == previous) return;
+        var renamed = previous with { Name = nextName };
+        if (renamed.Name == previous.Name) return;
         void Commit() => EnvironmentSettings.Update(previous, settings => settings with { Name = renamed.Name });
         if (previous.ShortcutEnabled)
             shortcuts.Remove(shortcuts.Find(previous), () => shortcuts.Create(renamed, Commit));

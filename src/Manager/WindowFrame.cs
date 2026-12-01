@@ -58,7 +58,6 @@ internal sealed partial class ManagerWindow
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        UpdateResizeBorder();
         ApplyDwmFrame(Handle);
         SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, RefreshFrame);
     }
@@ -66,7 +65,6 @@ internal sealed partial class ManagerWindow
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        UpdateResizeBorder();
         PublishWindowState();
     }
 
@@ -74,12 +72,6 @@ internal sealed partial class ManagerWindow
     {
         _backdrop.Detach();
         base.OnHandleDestroyed(e);
-    }
-
-    protected override void OnDpiChanged(DpiChangedEventArgs e)
-    {
-        base.OnDpiChanged(e);
-        UpdateResizeBorder();
     }
 
     private int EffectiveTransparency => _actions.EffectiveTransparency;
@@ -199,12 +191,6 @@ internal sealed partial class ManagerWindow
         if (x != HtClient && point.Y >= ClientSize.Height - corner)
             return x == HtLeft ? HtBottomLeft : HtBottomRight;
         return x;
-    }
-
-    private void UpdateResizeBorder()
-    {
-        if (Padding != Padding.Empty)
-            Padding = Padding.Empty;
     }
 
     private bool HandleWindowAction(string? action, JsonElement request)

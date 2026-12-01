@@ -71,7 +71,16 @@ internal sealed partial class ManagerWindow : Form
             core.WebResourceRequested += HandleWebResourceRequested;
             core.NavigationStarting += (_, args) => args.Cancel = args.Uri != StartPage;
             core.FrameNavigationStarting += (_, args) => args.Cancel = true;
-            core.NewWindowRequested += (_, args) => args.Handled = true;
+            core.NewWindowRequested += (_, args) =>
+            {
+                args.Handled = true;
+                if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var target)
+                    && target.Scheme is "http" or "https"
+                    && !target.Host.Equals(HostName, StringComparison.OrdinalIgnoreCase))
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+                }
+            };
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.DownloadStarting += (_, args) => args.Cancel = true;
             core.WebMessageReceived += ReceiveMessage;
@@ -154,7 +163,7 @@ internal sealed partial class ManagerWindow : Form
             ".woff2" => "font/woff2",
             _ => "application/octet-stream"
         };
-        var stream = new MemoryStream(File.ReadAllBytes(fullPath));
+        var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         args.Response = _view.CoreWebView2.Environment.CreateWebResourceResponse(stream, 200, "OK", $"Content-Type: {contentType}");
     }
 

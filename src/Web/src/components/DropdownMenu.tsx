@@ -1,4 +1,5 @@
 import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { cx } from '../model';
 
 interface Props {
   id?: string;
@@ -12,8 +13,6 @@ interface Props {
   trigger: ReactNode;
   children(close: (restoreFocus?: boolean) => void): ReactNode;
 }
-
-const cx = (...names: Array<string | false | undefined>) => names.filter(Boolean).join(' ');
 
 export function DropdownMenu({
   id,

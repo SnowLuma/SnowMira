@@ -92,6 +92,7 @@ export function Detail({
           sessionIds: pendingTransfer.ids,
           move: pendingTransfer.move
         });
+        detail.invalidate(targetId, 'storage', 'billing', 'sessions');
         if (pendingTransfer.move) {
           detail.closeSession();
           detail.refresh('sessions');
@@ -106,6 +107,7 @@ export function Detail({
           itemId: pendingTransfer.item.id,
           move: pendingTransfer.move
         });
+        detail.invalidate(targetId, 'storage', 'tools');
         if (pendingTransfer.move) detail.refresh('tools');
         setPendingTransfer(null);
         notify(msg);

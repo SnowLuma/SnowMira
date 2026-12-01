@@ -40,22 +40,17 @@ function locate(x: number, y: number, p: Payload): Destination | null {
   };
 }
 function scrollAxis(el: HTMLElement, delta: number, prop: 'scrollTop' | 'scrollLeft') {
-  if (!delta) return false;
-  const old = el[prop];
-  el[prop] += delta;
-  return el[prop] !== old;
+  if (delta) el[prop] += delta;
 }
 function scrollAt(x: number, y: number) {
   let el: HTMLElement | null = document.elementFromPoint(x, y) as HTMLElement | null;
-  let vertical = false,
-    horizontal = false;
   while (el && el !== document.body) {
     if (el.hasAttribute('data-scroll')) {
       const r = el.getBoundingClientRect();
       const step = (p: number, a: number, b: number) =>
         p - a < 28 ? -Math.ceil((28 - p + a) * 0.43) : b - p < 28 ? Math.ceil((28 - b + p) * 0.43) : 0;
-      vertical ||= scrollAxis(el, step(y, r.top, r.bottom), 'scrollTop');
-      horizontal ||= scrollAxis(el, step(x, r.left, r.right), 'scrollLeft');
+      scrollAxis(el, step(y, r.top, r.bottom), 'scrollTop');
+      scrollAxis(el, step(x, r.left, r.right), 'scrollLeft');
     }
     el = el.parentElement;
   }

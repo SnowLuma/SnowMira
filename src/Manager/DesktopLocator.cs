@@ -150,37 +150,58 @@ internal static class DesktopLocator
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
         private readonly long _startTick = Environment.TickCount64;
         private Bitmap? _frameBuffer;
+        private IntPtr _memDc;
+        private IntPtr _dib;
+        private IntPtr _oldBitmap;
 
         public LocatorOverlay(Point startScreen, Point targetScreen, string profileName)
         {
             _profileName = profileName;
             _screen = Screen.FromPoint(targetScreen);
-            _bounds = SystemInformation.VirtualScreen;
+            var virtualScreen = SystemInformation.VirtualScreen;
+
+            var end = new PointF(targetScreen.X, targetScreen.Y);
+            var rawStart = new PointF(startScreen.X, startScreen.Y);
+            if (!virtualScreen.Contains(startScreen) || Distance(rawStart, end) < 80)
+            {
+                var sb = _screen.Bounds;
+                rawStart = new PointF(
+                    Math.Clamp(end.X + 260, sb.Left + 40, sb.Right - 40),
+                    Math.Clamp(end.Y + 180, sb.Top + 40, sb.Bottom - 40));
+            }
+
+            var dx = end.X - rawStart.X;
+            var dy = end.Y - rawStart.Y;
+            var curveOffset = Math.Clamp(MathF.Sqrt(dx * dx + dy * dy) * 0.22f, 40f, 140f);
+            var sign = rawStart.Y >= end.Y ? -1f : 1f;
+            var c1 = new PointF(rawStart.X + dx * 0.28f, rawStart.Y + dy * 0.1f + sign * curveOffset * 0.45f);
+            var c2 = new PointF(rawStart.X + dx * 0.72f, end.Y - dy * 0.12f - sign * curveOffset * 0.35f);
+
+            // Compute a tight overlay bounds enclosing the Bezier hull, cursor, pulse ring, and callout label.
+            var minX = Math.Min(Math.Min(rawStart.X, end.X), Math.Min(c1.X, c2.X)) - 48f;
+            var maxX = Math.Max(Math.Max(rawStart.X, end.X), Math.Max(c1.X, c2.X)) + 48f;
+            var minY = Math.Min(Math.Min(rawStart.Y, end.Y), Math.Min(c1.Y, c2.Y)) - 48f;
+            var maxY = Math.Max(Math.Max(rawStart.Y, end.Y), Math.Max(c1.Y, c2.Y)) + 48f;
+            minX = Math.Min(minX, end.X - 300f);
+            maxX = Math.Max(maxX, end.X + 300f);
+            minY = Math.Min(minY, end.Y - 64f);
+            maxY = Math.Max(maxY, end.Y + 48f);
+
+            var desired = Rectangle.FromLTRB(
+                (int)MathF.Floor(minX), (int)MathF.Floor(minY),
+                (int)MathF.Ceiling(maxX), (int)MathF.Ceiling(maxY));
+            _bounds = Rectangle.Intersect(desired, virtualScreen);
+
+            _p0 = new PointF(rawStart.X - _bounds.Left, rawStart.Y - _bounds.Top);
+            _p1 = new PointF(c1.X - _bounds.Left, c1.Y - _bounds.Top);
+            _p2 = new PointF(c2.X - _bounds.Left, c2.Y - _bounds.Top);
+            _p3 = new PointF(end.X - _bounds.Left, end.Y - _bounds.Top);
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             Bounds = _bounds;
-
-            var end = new PointF(targetScreen.X - _bounds.Left, targetScreen.Y - _bounds.Top);
-            var rawStart = new PointF(startScreen.X - _bounds.Left, startScreen.Y - _bounds.Top);
-            if (!_bounds.Contains(startScreen) || Distance(rawStart, end) < 80)
-            {
-                var relScreen = new RectangleF(_screen.Bounds.Left - _bounds.Left, _screen.Bounds.Top - _bounds.Top, _screen.Bounds.Width, _screen.Bounds.Height);
-                rawStart = new PointF(
-                    Math.Clamp(end.X + 260, relScreen.Left + 40, relScreen.Right - 40),
-                    Math.Clamp(end.Y + 180, relScreen.Top + 40, relScreen.Bottom - 40));
-            }
-
-            _p0 = rawStart;
-            _p3 = end;
-            var dx = _p3.X - _p0.X;
-            var dy = _p3.Y - _p0.Y;
-            var curveOffset = Math.Clamp(MathF.Sqrt(dx * dx + dy * dy) * 0.22f, 40f, 140f);
-            var sign = _p0.Y >= _p3.Y ? -1f : 1f;
-            _p1 = new PointF(_p0.X + dx * 0.28f, _p0.Y + dy * 0.1f + sign * curveOffset * 0.45f);
-            _p2 = new PointF(_p0.X + dx * 0.72f, _p3.Y - dy * 0.12f - sign * curveOffset * 0.35f);
 
             _timer.Tick += (_, _) => RenderFrame();
             _timer.Start();
@@ -225,8 +246,8 @@ internal static class DesktopLocator
                 : 1f;
 
             if (_bounds.Width <= 0 || _bounds.Height <= 0) return;
-            _frameBuffer ??= new Bitmap(_bounds.Width, _bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(_frameBuffer))
+            if (!EnsureFrameBuffer()) return;
+            using (var g = Graphics.FromImage(_frameBuffer!))
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -301,7 +322,7 @@ internal static class DesktopLocator
                 }
             }
 
-            UpdateLayered(_frameBuffer);
+            UpdateLayered();
         }
 
         private static void DrawVirtualCursor(Graphics g, PointF pos, float alpha)
@@ -367,25 +388,69 @@ internal static class DesktopLocator
             g.DrawString(text, font, textBrush, new RectangleF(textX, textY + 3f, textW - 8f, textH), sf);
         }
 
-        private void UpdateLayered(Bitmap bmp)
+        private bool EnsureFrameBuffer()
         {
+            if (_frameBuffer is not null) return true;
             var screenDc = GetDC(IntPtr.Zero);
             var memDc = CreateCompatibleDC(screenDc);
-            var hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
-            var oldBitmap = SelectObject(memDc, hBitmap);
+            ReleaseDC(IntPtr.Zero, screenDc);
+            if (memDc == IntPtr.Zero) return false;
+
+            var bmi = new BITMAPINFO
+            {
+                biSize = Marshal.SizeOf<BITMAPINFO>(),
+                biWidth = _bounds.Width,
+                biHeight = -_bounds.Height,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0 // BI_RGB
+            };
+            var dib = CreateDIBSection(memDc, ref bmi, 0, out var bits, IntPtr.Zero, 0);
+            if (dib == IntPtr.Zero || bits == IntPtr.Zero)
+            {
+                if (dib != IntPtr.Zero) DeleteObject(dib);
+                DeleteDC(memDc);
+                return false;
+            }
+            _memDc = memDc;
+            _dib = dib;
+            _oldBitmap = SelectObject(memDc, dib);
+            _frameBuffer = new Bitmap(_bounds.Width, _bounds.Height, _bounds.Width * 4,
+                System.Drawing.Imaging.PixelFormat.Format32bppPArgb, bits);
+            return true;
+        }
+
+        private void ReleaseFrameBuffer()
+        {
+            _frameBuffer?.Dispose();
+            _frameBuffer = null;
+            if (_memDc != IntPtr.Zero)
+            {
+                if (_oldBitmap != IntPtr.Zero) SelectObject(_memDc, _oldBitmap);
+                DeleteDC(_memDc);
+                _memDc = IntPtr.Zero;
+                _oldBitmap = IntPtr.Zero;
+            }
+            if (_dib != IntPtr.Zero)
+            {
+                DeleteObject(_dib);
+                _dib = IntPtr.Zero;
+            }
+        }
+
+        private void UpdateLayered()
+        {
+            var screenDc = GetDC(IntPtr.Zero);
             try
             {
-                var size = new SIZE(bmp.Width, bmp.Height);
+                var size = new SIZE(_bounds.Width, _bounds.Height);
                 var src = new POINT(0, 0);
                 var dst = new POINT(_bounds.Left, _bounds.Top);
                 var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
-                UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
+                UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, _memDc, ref src, 0, ref blend, 2 /* ULW_ALPHA */);
             }
             finally
             {
-                SelectObject(memDc, oldBitmap);
-                DeleteObject(hBitmap);
-                DeleteDC(memDc);
                 ReleaseDC(IntPtr.Zero, screenDc);
             }
         }
@@ -393,11 +458,8 @@ internal static class DesktopLocator
         protected override void Dispose(bool disposing)
         {
             if (disposing)
-            {
                 _timer.Dispose();
-                _frameBuffer?.Dispose();
-                _frameBuffer = null;
-            }
+            ReleaseFrameBuffer();
             base.Dispose(disposing);
         }
 
@@ -438,6 +500,14 @@ internal static class DesktopLocator
     private struct SIZE { public int cx, cy; public SIZE(int w, int h) { cx = w; cy = h; } }
     [StructLayout(LayoutKind.Sequential)]
     private struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFO
+    {
+        public int biSize, biWidth, biHeight;
+        public short biPlanes, biBitCount;
+        public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+        public uint bmiColors;
+    }
     [StructLayout(LayoutKind.Explicit, Size = 272)]
     private struct STRRET { [FieldOffset(0)] public uint uType; }
 
@@ -528,6 +598,8 @@ internal static class DesktopLocator
     private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
         IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);

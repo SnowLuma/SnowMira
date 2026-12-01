@@ -200,21 +200,24 @@ export function App() {
     else navigate(null);
   }
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.isComposing || event.defaultPrevented) return;
-      if (activeRoute !== 'home' && (event.key === 'Escape' || (event.altKey && event.key === 'ArrowLeft'))) {
-        event.preventDefault();
-        goBack();
-        return;
-      }
-      if (event.key !== 'F5') return;
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.isComposing || event.defaultPrevented) return;
+    if (activeRoute !== 'home' && (event.key === 'Escape' || (event.altKey && event.key === 'ArrowLeft'))) {
       event.preventDefault();
-      if (!editor) void run('refresh', () => refresh());
+      goBack();
+      return;
     }
+    if (event.key !== 'F5') return;
+    event.preventDefault();
+    if (!editor) void run('refresh', () => refresh());
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => keyHandlerRef.current(event);
     window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
-  });
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useLayoutEffect(() => {
     if (previousPage.current === pageId) return;
@@ -251,11 +254,7 @@ export function App() {
   function profileAction(action: ProfileAction) {
     if (!profile) return;
     switch (action) {
-      case 'connection':
-        return showEditor({ kind: 'create', profile });
-      case 'rename':
       case 'unlink':
-      case 'set-key':
       case 'import-auth':
         return showEditor({ kind: action, profile });
       case 'env':
@@ -302,7 +301,7 @@ export function App() {
       await execute('appearance', async () => {
         const preferences = await send<Preferences>('set-appearance', appearance);
         setState((current) => current && { ...current, preferences });
-      }, true);
+      });
     } catch (err) {
       windowAction('window-end-preview');
       report((err as Error).message);
@@ -323,11 +322,10 @@ export function App() {
     });
   }
 
-  async function editorSaved(message: string, id?: string, checkKey?: boolean) {
+  async function editorSaved(message: string, id?: string) {
     try {
-      const data = await refresh(id);
-      const current = data.profiles.find((item) => item.id === (id ?? profile?.id));
-      setEditor(checkKey && current?.keyState === 'missing' ? { kind: 'set-key', profile: current } : null);
+      await refresh(id);
+      setEditor(null);
       setToast({ message });
     } catch (err) {
       // The mutation has committed. Retry the read rather than submitting the form again.

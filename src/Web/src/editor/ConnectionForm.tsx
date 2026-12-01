@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { pickDirectory, send } from '../bridge';
-import { ungrouped, type Group, type Profile } from '../model';
+import { ungrouped, type Group } from '../model';
 import { groupColor } from '../directory/catalog';
 import { SelectMenu } from '../components/DropdownMenu';
 import { DirectoryInput } from '../components/DirectoryInput';
@@ -13,7 +13,6 @@ const VALID_ICON_SIZES = new Set([32, 64, 128, 256]);
 type IconPickResult = { dataUrl: string; width: number; height: number; isIco: boolean };
 
 interface Props extends EditorActions {
-  profile?: Profile;
   prefill?: CreatePrefill;
   groups: Group[];
   defaultParent: string;
@@ -25,11 +24,11 @@ function suggestedDirectory(parent: string, name: string) {
   return child ? prefix + child : prefix;
 }
 
-export function ConnectionForm({ profile, prefill, groups, defaultParent, close, saved }: Props) {
-  const [mode, setMode] = useState(profile ? profile.mode : 'api-key');
-  const [name, setName] = useState(profile?.name ?? '');
-  const [endpoint, setEndpoint] = useState(profile?.endpoint ?? prefill?.endpoint ?? '');
-  const [groupId, setGroupId] = useState(profile?.groupId ?? '');
+export function ConnectionForm({ prefill, groups, defaultParent, close, saved }: Props) {
+  const [mode, setMode] = useState<'api-key' | 'oauth'>('api-key');
+  const [name, setName] = useState('');
+  const [endpoint, setEndpoint] = useState(prefill?.endpoint ?? '');
+  const [groupId, setGroupId] = useState('');
   const [manualDirectory, setManualDirectory] = useState<string | null>(null);
   const [iconData, setIconData] = useState<string | null>(null);
   const [iconMeta, setIconMeta] = useState<{ width: number; height: number; isIco?: boolean } | null>(null);
@@ -41,7 +40,7 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
   const directory = manualDirectory ?? suggestedDirectory(defaultParent, name);
 
   useEffect(() => {
-    if (profile || !prefill?.endpoint) return;
+    if (!prefill?.endpoint) return;
     let active = true;
     void send<{ title: string }>('fetch-site-title', { path: prefill.endpoint })
       .then((res) => {
@@ -49,7 +48,7 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [profile, prefill?.endpoint]);
+  }, [prefill?.endpoint]);
 
   function applyDecodedIcon(res: IconPickResult) {
     setIconError(null);
@@ -125,20 +124,15 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
     );
   }
 
-  return <FormPage id="create" title={profile ? '编辑环境' : '新建环境'} backLabel={profile?.name ?? '项目管理'}
-    confirm={profile ? '保存' : '创建'} submitId="connection-submit" close={close} submit={async form => {
+  return <FormPage id="create" title="新建环境" backLabel="项目管理"
+    confirm="创建" submitId="connection-submit" close={close} submit={async form => {
       const fields = Object.fromEntries(form);
-      if (profile) {
-        const message = await send<string>('edit-environment', { ...fields, id: profile.id, groupId: fields.groupId || null });
-        await saved(message, undefined, true);
-      } else {
-        const result = await send<{ id: string; shortcutEnabled: boolean }>('create', {
-          ...fields,
-          groupId: fields.groupId || null,
-          iconData
-        });
-        await saved(result.shortcutEnabled ? '环境和桌面快捷方式已创建。' : '环境已创建。', result.id, true);
-      }
+      const result = await send<{ id: string; shortcutEnabled: boolean }>('create', {
+        ...fields,
+        groupId: fields.groupId || null,
+        iconData
+      });
+      await saved(result.shortcutEnabled ? '环境和桌面快捷方式已创建。' : '环境已创建。', result.id);
     }}>
     {({ perform }) => <>
       <section className="editor-section"><h2>环境</h2><div className="environment-location">
@@ -158,7 +152,7 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
               ]}
             /></div>}
         </div>
-        {!profile && <div className="environment-directory">
+        <div className="environment-directory">
           <label htmlFor="environment-root">环境目录</label>
           <DirectoryInput id="environment-root" name="root" value={directory}
             placeholder={suggestedDirectory(defaultParent, '环境名称')} onChange={setManualDirectory}
@@ -167,8 +161,8 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
               if (path) setManualDirectory(path);
             })}/>
           {manualDirectory !== null && <button type="button" className="text-button" onClick={() => setManualDirectory(null)}>跟随名称</button>}
-        </div>}
-        {!profile && <div className="connection-row icon-picker-row">
+        </div>
+        <div className="connection-row icon-picker-row">
           <span>环境图标</span>
           <div className="icon-picker-field">
             {iconData ? (
@@ -214,9 +208,9 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
             {iconMeta && !iconMeta.isIco && <span className="icon-size-tag">{iconMeta.width}×{iconMeta.height}</span>}
           </div>
           {iconError && <p className="icon-picker-error">{iconError}</p>}
-        </div>}
+        </div>
       </div></section>
-      <section className="editor-section">{!profile && <h2>接入与模型</h2>}<div className="connection-fields">
+      <section className="editor-section"><h2>接入与模型</h2><div className="connection-fields">
         <div className="connection-row">
           <span id="mode-label">接入方式</span>
           <div className="mode-options" role="radiogroup" aria-labelledby="mode-label">
@@ -235,16 +229,16 @@ export function ConnectionForm({ profile, prefill, groups, defaultParent, close,
             type="text"
             defaultValue={prefill?.apiKey ?? ''}
             disabled={mode !== 'api-key'}
-            required={mode === 'api-key' && !profile}
-            placeholder={profile?.keyState === 'saved' ? '留空保持不变' : 'sk-...'}
+            required={mode === 'api-key'}
+            placeholder="sk-..."
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="none"
             maxLength={8192}
           />
         </label>
-        <label className="connection-row" hidden={mode !== 'api-key'}>模型 ID<LineInput name="model" defaultValue={profile?.model ?? ''}
-          disabled={mode !== 'api-key'} placeholder="可选" autoComplete="off" maxLength={160}/></label>
+        <label className="connection-row">模型 ID<LineInput name="model" defaultValue=""
+          placeholder="可选" autoComplete="off" maxLength={160}/></label>
       </div></section>
     </>}
   </FormPage>;
